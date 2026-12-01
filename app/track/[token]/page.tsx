@@ -2,9 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
-import BoundaryMap, {
-  parseSpec, specHasDrawing, EMPTY_SPEC, PIECE_COLOURS, type MapPiece, type AreaSpec,
-} from "@/components/portal/BoundaryMap";
+import BoundaryMap, { EMPTY_SPEC, PIECE_COLOURS, type MapPiece } from "@/components/portal/BoundaryMap";
 import { formatHours } from "@/lib/portal/text";
 
 type Shift = {
@@ -67,10 +65,10 @@ function standing(a: Area): { label: string; tone: string } {
 /**
  * The job as the agency paying for it sees it.
  *
- * The whole area at the top and the rounds beneath, tied together both ways:
- * tap a piece of the map and its round is picked out below, tap a round and
- * the map answers. Read-only and open by link, carrying where the work is,
- * when it happened and how long it took — never what anybody was paid.
+ * The streets walked at the top and the areas beneath, tied together both
+ * ways: tap a route on the map and its area is picked out below, tap an area
+ * and the map answers. Read-only and open by link, carrying where the work
+ * went, when it happened and how long it took — never what anybody was paid.
  */
 export default function TrackPage() {
   const { token } = useParams<{ token: string }>();
@@ -91,37 +89,24 @@ export default function TrackPage() {
       .catch(() => { setError("Couldn't load this job."); setState("gone"); });
   }, [token]);
 
-  const drawn = useMemo(
-    () => (d?.areas ?? []).filter((a) => specHasDrawing(parseSpec(a.boundary))),
+  /**
+   * The areas that have a route, in the order they are drawn and listed.
+   *
+   * The map carries the walked routes and nothing else — no zone outlines,
+   * no job boundary. A boundary is a box around the work; the route is the
+   * work, and at street level the two say the same thing anyway with one of
+   * them in the way.
+   */
+  const tracked = useMemo(
+    () => (d?.areas ?? []).filter((a) => a.track && a.track.length),
     [d],
   );
 
-  // Pieces follow the drawn areas, so an index means the same thing on the map
-  // as it does in the list below it.
-  const pieces: MapPiece[] = useMemo(() => drawn.map((a, i) => ({
-    name: a.name,
-    spec: parseSpec(a.boundary),
+  const pieces: MapPiece[] = useMemo(() => tracked.map((a, i) => ({
+    name: "",
     colour: PIECE_COLOURS[i % PIECE_COLOURS.length],
-  })), [drawn]);
-
-  /**
-   * The streets actually walked, drawn over the areas they belong to.
-   *
-   * A route is a line, so it goes in as a roads-mode shape and comes out as
-   * one — which is what lets a client zoom in and see the streets covered
-   * rather than a box around them. Unnamed, because the area underneath is
-   * already labelled and two labels on one spot is just clutter.
-   */
-  const routes: MapPiece[] = useMemo(() => drawn
-    .map((a, i) => ({ a, colour: PIECE_COLOURS[i % PIECE_COLOURS.length] }))
-    .filter(({ a }) => a.track && a.track.length)
-    .map(({ a, colour }) => ({
-      name: "",
-      colour,
-      spec: { mode: "roads" as const, shapes: a.track as [number, number][][] },
-    })), [drawn]);
-
-  const round: AreaSpec = parseSpec(d?.boundary ?? null);
+    spec: { mode: "roads" as const, shapes: a.track as [number, number][][] },
+  })), [tracked]);
 
   const choose = (i: number | null) => {
     setPicked(i);
@@ -181,49 +166,37 @@ export default function TrackPage() {
 
         {/* ------------------------------ the map ------------------------------ */}
         <section className="mt-6 overflow-hidden rounded-[26px] border border-white/10 bg-white/[0.04] p-3 sm:p-4">
-          {pieces.length || specHasDrawing(round) ? (
+          {pieces.length ? (
             <>
               {/*
                 Nothing is being drawn here, so the map carries no spec of its
-                own — the round rides in `pieces` with everything else. That
-                also lets the map frame the lot: it only auto-fits when it has
-                no drawing to keep still for, and a client opening this should
-                see the whole job without touching anything.
+                own — the routes ride in as `pieces`. That also lets the map
+                frame the lot: it only auto-fits when it has no drawing of its
+                own to keep still for, and a client opening this should see
+                every street walked without touching anything.
               */}
               <BoundaryMap
                 spec={EMPTY_SPEC}
                 center={parseCentre(d.mapCenter)}
                 height={440}
                 expandable
-                pieces={[
-                  ...(specHasDrawing(round)
-                    ? [{ name: "Whole job", spec: round, colour: "#94a3b8", outline: true }]
-                    : []),
-                  ...pieces,
-                  ...routes,
-                ]}
-                // The round is prepended when it exists, so indexes shift by one.
-                selectedPiece={picked === null ? null : picked + (specHasDrawing(round) ? 1 : 0)}
-                onPieceSelect={(i) => {
-                  if (i === null) { choose(null); return; }
-                  const offset = specHasDrawing(round) ? 1 : 0;
-                  choose(i - offset < 0 ? null : i - offset);
-                }}
+                pieces={pieces}
+                selectedPiece={picked}
+                onPieceSelect={choose}
               />
               <p className="mt-2.5 px-1 text-[13px] text-white/40">
-                {routes.length
-                  ? "The lines are the streets actually walked. Tap an area to see its times below, or zoom in to follow a route."
-                  : "Tap an area to see its times below. Pinch or scroll to zoom in to street level."}
+                Every line is a street walked. Tap one to see its times below, or zoom in to follow it
+                house by house.
               </p>
             </>
           ) : (
             <div className="grid h-48 place-items-center px-6 text-center text-[14px] text-white/45">
-              The areas for this job haven&apos;t been mapped yet.
+              No routes have been recorded for this job yet.
             </div>
           )}
         </section>
 
-        {/* ----------------------------- the rounds ---------------------------- */}
+        {/* ----------------------------- the areas ----------------------------- */}
         <h2 className="mt-8 font-display text-lg font-bold text-white">
           Areas covered
           <span className="ml-2 text-[14px] font-semibold text-white/35">
@@ -233,7 +206,7 @@ export default function TrackPage() {
 
         <div className="mt-3 space-y-2.5">
           {d.areas.map((a) => {
-            const mapIndex = drawn.findIndex((x) => x.id === a.id);
+            const mapIndex = tracked.findIndex((x) => x.id === a.id);
             const isPicked = mapIndex >= 0 && picked === mapIndex;
             const colour = mapIndex >= 0 ? PIECE_COLOURS[mapIndex % PIECE_COLOURS.length] : "#64748b";
             const st = standing(a);
