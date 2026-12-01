@@ -8,7 +8,7 @@ import {
   assignJob, setJobPublished, setJobBrief, setJobProgress, setJobArea,
   listAgencyPayments, addAgencyPayment, deleteAgencyPayment, listInterest,
   listAssignments, upsertAssignment, deleteAssignment, syncJobOutCount, setJobCountOverride,
-  dbConfigured, shareKeys, jobTrackToken, setAssignmentTrack,
+  dbConfigured, shareKeys, jobTrackToken, setAssignmentTrack, setAssignmentTrackLink,
 } from "@/lib/portal/db";
 
 export const dynamic = "force-dynamic";
@@ -156,7 +156,13 @@ export async function POST(req: Request) {
         if (pts && pts.length > 20_000) {
           return NextResponse.json({ ok: false, error: "That route is too long to store." }, { status: 400 });
         }
-        await setAssignmentTrack(aid, pts && pts.length > 1 ? JSON.stringify(pts) : null);
+        if (b.track !== undefined) {
+          await setAssignmentTrack(aid, pts && pts.length > 1 ? JSON.stringify(pts) : null);
+        }
+        if (b.link !== undefined) {
+          const url = String(b.link || "").trim();
+          await setAssignmentTrackLink(aid, url || null);
+        }
         return NextResponse.json({ ok: true, points: pts?.length ?? 0 });
       }
       case "assignment": {

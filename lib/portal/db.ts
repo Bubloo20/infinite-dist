@@ -100,7 +100,7 @@ let schemaReady: Promise<void> | null = null;
  * date. Forget to raise it and your new column never gets added in production,
  * because the migration will be skipped.
  */
-const SCHEMA_VERSION = 11;
+const SCHEMA_VERSION = 12;
 
 /**
  * Bring the schema up to date, once per process.
@@ -462,6 +462,10 @@ async function migrateSchema(): Promise<void> {
    * shift, so there is still only one place to look for it.
    */
   await sql`ALTER TABLE job_assignments ADD COLUMN IF NOT EXISTS gpx_track TEXT;`;
+  // The recording this route came from, kept beside it. A worker logging a
+  // shift still puts their link on the shift; this is the one the office is
+  // handed with the file, for work that never had a shift logged against it.
+  await sql`ALTER TABLE job_assignments ADD COLUMN IF NOT EXISTS strava_url TEXT;`;
 
   await sql`ALTER TABLE job_assignments ADD COLUMN IF NOT EXISTS map_key TEXT;`;
   await sql`ALTER TABLE job_assignments ADD COLUMN IF NOT EXISTS invite_key TEXT;`;
@@ -596,6 +600,8 @@ export type JobAssignment = {
   schedule_optional: boolean;
   /** The route walked for this piece, thinned, as [lat, lng] pairs. */
   gpx_track: string | null;
+  /** Where that route can be seen — Strava, MapMyWalk or similar. */
+  strava_url: string | null;
   /** The permanent keys behind the two share links. */
   map_key: string | null;
   invite_key: string | null;
@@ -974,6 +980,8 @@ export type TrackedArea = {
     mapmy: string[];
   }[];
   lastWorked: string | null;
+  /** Every recording of this area's walk — the office's and the worker's. */
+  links: string[];
   /** The streets walked — one run per unbroken stretch of signal. */
   track: [number, number][][] | null;
   /** How far that route ran. */
@@ -982,6 +990,8 @@ export type TrackedArea = {
 
 export type JobTracking = {
   jobTitle: string;
+  /** The day the whole job was to be finished by. */
+  completeBy: string | null;
   area: string | null;
   quantity: number | null;
   status: JobStatus;
@@ -1045,13 +1055,24 @@ export async function getJobTracking(jobId: number): Promise<JobTracking | null>
       hours: shifts.reduce((t, sh) => t + sh.hours, 0),
       shifts,
       lastWorked: shifts.length ? shifts[shifts.length - 1].ended : null,
+      links: [
+        ...(a.strava_url ? [a.strava_url] : []),
+        ...shifts.flatMap((sh) => [...sh.strava, ...sh.mapmy]),
+      ].filter((u, i, all) => u && all.indexOf(u) === i),
       track,
       km: track ? Math.round(segmentsKm(track) * 10) / 10 : null,
     };
   });
 
+  const dueDates = assignments.rows.map((a) => a.due_date).filter(Boolean) as string[];
+  const lastDue = dueDates.length
+    ? dueDates.reduce((latest, d) => (new Date(d) > new Date(latest) ? d : latest))
+    : null;
+
   return {
     jobTitle: job.area?.trim() || job.title?.trim() || "Leaflet distribution",
+    // Set by hand on the invoice page when the run did not go as planned.
+    completeBy: job.invoice_period_on || lastDue || job.completed_on,
     area: job.area,
     quantity: job.quantity,
     status: job.status,
@@ -1240,6 +1261,12 @@ export async function setJobProgress(jobId: number, jobNumber: string | null) {
 export async function setAssignmentTrack(assignmentId: number, track: string | null) {
   await ensureSchema();
   await sql`UPDATE job_assignments SET gpx_track = ${track} WHERE id = ${assignmentId};`;
+}
+
+/** The recording a route came from, as a link the client can open. */
+export async function setAssignmentTrackLink(assignmentId: number, url: string | null) {
+  await ensureSchema();
+  await sql`UPDATE job_assignments SET strava_url = ${url} WHERE id = ${assignmentId};`;
 }
 
 export async function setJobArea(jobId: number, boundary: string | null, mapCenter: string | null) {

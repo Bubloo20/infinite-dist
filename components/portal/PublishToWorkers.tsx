@@ -564,6 +564,23 @@ function TrackUpload({ row, post }: {
           )}
         </div>
       </div>
+      <label className="mt-3 block">
+        <span className="mb-1 block text-[12px] font-semibold text-white/45">
+          Strava or MapMyWalk link <span className="text-white/25">— the client sees this beside the route</span>
+        </span>
+        <input
+          defaultValue={row.strava_url || ""}
+          placeholder="https://www.strava.com/activities/…"
+          onBlur={async (e) => {
+            const v = e.target.value.trim();
+            if (v === (row.strava_url || "")) return;
+            const ok = await post({ entity: "assignmentTrack", id: row.id, link: v });
+            setMsg(ok ? (v ? "Link saved." : "Link removed.") : "Couldn't save that link.");
+          }}
+          className="w-full rounded-lg border border-white/12 bg-white/[0.05] px-3 py-2 text-[13px] text-white outline-none focus:border-orchid/60"
+        />
+      </label>
+
       {msg && <p className="mt-2 text-[12px] font-semibold text-orchid">{msg}</p>}
     </div>
   );
