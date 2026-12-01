@@ -3,6 +3,7 @@
 import { useMemo, useRef, useState } from "react";
 import { GlassCard, ActionButton } from "./PortalShell";
 import { tidyHours, formatHours, smsHref } from "@/lib/portal/text";
+import { readTrack, thinTrack, splitOnGaps, segmentsKm, readStoredTrack } from "@/lib/portal/track";
 import BoundaryMap, {
   type AreaSpec, type MapPiece, EMPTY_SPEC, PIECE_COLOURS,
   parseSpec, specHasDrawing, countPoints,
@@ -493,6 +494,81 @@ function JobArea({ job, pieces, post, onCut }: {
   );
 }
 
+/**
+ * The route a worker actually walked, read off their watch.
+ *
+ * Parsed here rather than on the server: these files run to megabytes and
+ * tens of thousands of fixes, and there is no reason to carry all of that
+ * over the wire to throw most of it away at the other end. What is sent is
+ * the thinned route, which is what gets drawn.
+ */
+function TrackUpload({ row, post }: {
+  row: JobAssignment;
+  post: (body: Record<string, unknown>) => Promise<boolean>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+
+  const stored = readStoredTrack(row.gpx_track);
+
+  const take = async (file: File) => {
+    setBusy(true);
+    setMsg("");
+    try {
+      const points = readTrack(await file.text());
+      if (points.length < 2) {
+        setMsg("No track points in that file — it should be a GPX or TCX export.");
+        return;
+      }
+      const runs = splitOnGaps(thinTrack(points));
+      if (!runs.length) { setMsg("That file has no usable route in it."); return; }
+      const ok = await post({ entity: "assignmentTrack", id: row.id, track: runs });
+      setMsg(ok
+        ? `${segmentsKm(runs).toFixed(1)} km attached, from ${points.length.toLocaleString()} points${
+            runs.length > 1 ? ` in ${runs.length} stretches` : ""}.`
+        : "Couldn't save that route.");
+    } catch {
+      setMsg("Couldn't read that file.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="mt-3 rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <p className="text-[13px] font-bold text-white">Streets walked</p>
+          <p className="text-[12px] text-white/40">
+            {stored.length
+              ? `${segmentsKm(stored).toFixed(1)} km on file — the client sees this drawn over their map.`
+              : "Attach the GPX or TCX from Strava, MapMyWalk or a watch."}
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <label className="cursor-pointer rounded-lg border border-white/12 bg-white/[0.05] px-3.5 py-2 text-[12px] font-bold text-white/70 transition hover:bg-white/[0.1] hover:text-white">
+            {busy ? "Reading…" : stored.length ? "Replace" : "Attach route"}
+            <input type="file" accept=".gpx,.tcx,application/gpx+xml,text/xml" className="hidden"
+              onChange={(e) => { const f = e.target.files?.[0]; if (f) take(f); e.target.value = ""; }} />
+          </label>
+          {stored.length > 0 && (
+            <button
+              onClick={async () => {
+                if (!confirm("Remove the route from this area?")) return;
+                await post({ entity: "assignmentTrack", id: row.id, track: null });
+                setMsg("Route removed.");
+              }}
+              className="text-[12px] font-semibold text-white/30 transition hover:text-rose-300">
+              Remove
+            </button>
+          )}
+        </div>
+      </div>
+      {msg && <p className="mt-2 text-[12px] font-semibold text-orchid">{msg}</p>}
+    </div>
+  );
+}
+
 export function SubContracts({ job, users, rows, post, del }: {
   job: ClientJob; users: PortalUser[]; rows: JobAssignment[];
   post: (body: Record<string, unknown>) => Promise<boolean>;
@@ -867,6 +943,8 @@ ${url}`);
                       </p>
                     </div>
                   </div>
+                  <TrackUpload row={r} post={post} />
+
                   <div className="mt-3 flex flex-wrap items-center gap-2">
                     <button
                       disabled={saving}

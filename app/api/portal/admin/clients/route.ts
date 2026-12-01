@@ -8,7 +8,7 @@ import {
   assignJob, setJobPublished, setJobBrief, setJobProgress, setJobArea,
   listAgencyPayments, addAgencyPayment, deleteAgencyPayment, listInterest,
   listAssignments, upsertAssignment, deleteAssignment, syncJobOutCount, setJobCountOverride,
-  dbConfigured, shareKeys, jobTrackToken,
+  dbConfigured, shareKeys, jobTrackToken, setAssignmentTrack,
 } from "@/lib/portal/db";
 
 export const dynamic = "force-dynamic";
@@ -147,6 +147,17 @@ export async function POST(req: Request) {
           });
         }
         return NextResponse.json({ ok: true, id });
+      }
+      // The route walked for one area, parsed in the browser and sent as points.
+      case "assignmentTrack": {
+        const aid = n(b.id);
+        if (!aid) return NextResponse.json({ ok: false, error: "Missing sub-contract." }, { status: 400 });
+        const pts = Array.isArray(b.track) ? (b.track as [number, number][]) : null;
+        if (pts && pts.length > 20_000) {
+          return NextResponse.json({ ok: false, error: "That route is too long to store." }, { status: 400 });
+        }
+        await setAssignmentTrack(aid, pts && pts.length > 1 ? JSON.stringify(pts) : null);
+        return NextResponse.json({ ok: true, points: pts?.length ?? 0 });
       }
       case "assignment": {
         const jobId = n(b.jobId);

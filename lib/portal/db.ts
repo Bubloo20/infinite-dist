@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { sql } from "@vercel/postgres";
 import { types, neonConfig } from "@neondatabase/serverless";
 import { isTestName, unpackLinks, todayAu, parseHours } from "./text";
+import { readStoredTrack, segmentsKm } from "./track";
 
 export { isTestName, unpackLinks };
 
@@ -99,7 +100,7 @@ let schemaReady: Promise<void> | null = null;
  * date. Forget to raise it and your new column never gets added in production,
  * because the migration will be skipped.
  */
-const SCHEMA_VERSION = 10;
+const SCHEMA_VERSION = 11;
 
 /**
  * Bring the schema up to date, once per process.
@@ -452,6 +453,16 @@ async function migrateSchema(): Promise<void> {
   // a client the progress page never hands them a worker's signing link.
   await sql`ALTER TABLE client_jobs ADD COLUMN IF NOT EXISTS track_key TEXT;`;
 
+  /*
+   * The streets actually walked, against the area they were walked for.
+   *
+   * Kept on the sub-contract rather than on a shift: the office is handed a
+   * route for somebody's area, and whether a shift was logged against it is a
+   * separate question. The Strava link stays where it already lives, on the
+   * shift, so there is still only one place to look for it.
+   */
+  await sql`ALTER TABLE job_assignments ADD COLUMN IF NOT EXISTS gpx_track TEXT;`;
+
   await sql`ALTER TABLE job_assignments ADD COLUMN IF NOT EXISTS map_key TEXT;`;
   await sql`ALTER TABLE job_assignments ADD COLUMN IF NOT EXISTS invite_key TEXT;`;
 
@@ -583,6 +594,8 @@ export type JobAssignment = {
   title: string | null;
   junk_mail_allowed: boolean;
   schedule_optional: boolean;
+  /** The route walked for this piece, thinned, as [lat, lng] pairs. */
+  gpx_track: string | null;
   /** The permanent keys behind the two share links. */
   map_key: string | null;
   invite_key: string | null;
@@ -953,8 +966,18 @@ export type TrackedArea = {
   status: string;
   /** Hours actually worked, from the shifts logged against this piece. */
   hours: number;
-  shifts: { started: string; ended: string; hours: number; verified: boolean; leaflets: number | null }[];
+  shifts: {
+    started: string; ended: string; hours: number; verified: boolean;
+    leaflets: number | null;
+    /** Where the walk was recorded, as the worker sent it. */
+    strava: string[];
+    mapmy: string[];
+  }[];
   lastWorked: string | null;
+  /** The streets walked — one run per unbroken stretch of signal. */
+  track: [number, number][][] | null;
+  /** How far that route ran. */
+  km: number | null;
 };
 
 export type JobTracking = {
@@ -1004,7 +1027,12 @@ export async function getJobTracking(jobId: number): Promise<JobTracking | null>
       hours: parseHours(l.time_spent) || hoursBetween(l.started_at, l.ended_at),
       verified: Boolean(l.verified_at),
       leaflets: l.leaflet_count,
+      strava: unpackLinks(l.strava_urls),
+      mapmy: unpackLinks(l.mapmy_urls),
     }));
+
+    const segments = readStoredTrack(a.gpx_track);
+    const track = segments.length ? segments : null;
     return {
       id: a.id,
       name: a.title?.trim() || a.area_note?.trim() || nameOf(a.user_id),
@@ -1017,6 +1045,8 @@ export async function getJobTracking(jobId: number): Promise<JobTracking | null>
       hours: shifts.reduce((t, sh) => t + sh.hours, 0),
       shifts,
       lastWorked: shifts.length ? shifts[shifts.length - 1].ended : null,
+      track,
+      km: track ? Math.round(segmentsKm(track) * 10) / 10 : null,
     };
   });
 
@@ -1206,6 +1236,12 @@ export async function setJobProgress(jobId: number, jobNumber: string | null) {
  * in the same statement — handing it only an outline would quietly blank the
  * rest. Drawing the overall area is something you do long after those are set.
  */
+/** Attach (or clear) the route walked for a sub-contract. */
+export async function setAssignmentTrack(assignmentId: number, track: string | null) {
+  await ensureSchema();
+  await sql`UPDATE job_assignments SET gpx_track = ${track} WHERE id = ${assignmentId};`;
+}
+
 export async function setJobArea(jobId: number, boundary: string | null, mapCenter: string | null) {
   await ensureSchema();
   await sql`

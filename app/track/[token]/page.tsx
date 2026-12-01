@@ -7,12 +7,16 @@ import BoundaryMap, {
 } from "@/components/portal/BoundaryMap";
 import { formatHours } from "@/lib/portal/text";
 
-type Shift = { started: string; ended: string; hours: number; verified: boolean; leaflets: number | null };
+type Shift = {
+  started: string; ended: string; hours: number; verified: boolean;
+  leaflets: number | null; strava: string[]; mapmy: string[];
+};
 
 type Area = {
   id: number; name: string; area: string | null; boundary: string | null;
   leaflets: number | null; startDate: string | null; dueDate: string | null;
   status: string; hours: number; shifts: Shift[]; lastWorked: string | null;
+  track: [number, number][][] | null; km: number | null;
 };
 
 type Tracking = {
@@ -100,6 +104,23 @@ export default function TrackPage() {
     colour: PIECE_COLOURS[i % PIECE_COLOURS.length],
   })), [drawn]);
 
+  /**
+   * The streets actually walked, drawn over the areas they belong to.
+   *
+   * A route is a line, so it goes in as a roads-mode shape and comes out as
+   * one — which is what lets a client zoom in and see the streets covered
+   * rather than a box around them. Unnamed, because the area underneath is
+   * already labelled and two labels on one spot is just clutter.
+   */
+  const routes: MapPiece[] = useMemo(() => drawn
+    .map((a, i) => ({ a, colour: PIECE_COLOURS[i % PIECE_COLOURS.length] }))
+    .filter(({ a }) => a.track && a.track.length)
+    .map(({ a, colour }) => ({
+      name: "",
+      colour,
+      spec: { mode: "roads" as const, shapes: a.track as [number, number][][] },
+    })), [drawn]);
+
   const round: AreaSpec = parseSpec(d?.boundary ?? null);
 
   const choose = (i: number | null) => {
@@ -174,9 +195,13 @@ export default function TrackPage() {
                 center={parseCentre(d.mapCenter)}
                 height={440}
                 expandable
-                pieces={specHasDrawing(round)
-                  ? [{ name: "Whole job", spec: round, colour: "#94a3b8", outline: true }, ...pieces]
-                  : pieces}
+                pieces={[
+                  ...(specHasDrawing(round)
+                    ? [{ name: "Whole job", spec: round, colour: "#94a3b8", outline: true }]
+                    : []),
+                  ...pieces,
+                  ...routes,
+                ]}
                 // The round is prepended when it exists, so indexes shift by one.
                 selectedPiece={picked === null ? null : picked + (specHasDrawing(round) ? 1 : 0)}
                 onPieceSelect={(i) => {
@@ -186,7 +211,9 @@ export default function TrackPage() {
                 }}
               />
               <p className="mt-2.5 px-1 text-[13px] text-white/40">
-                Tap an area to see its times below. Pinch or scroll to zoom in to street level.
+                {routes.length
+                  ? "The lines are the streets actually walked. Tap an area to see its times below, or zoom in to follow a route."
+                  : "Tap an area to see its times below. Pinch or scroll to zoom in to street level."}
               </p>
             </>
           ) : (
@@ -234,6 +261,12 @@ export default function TrackPage() {
                     </div>
                   </div>
                   <div className="flex items-center gap-2.5">
+                    {a.km != null && (
+                      <span className="rounded-xl border border-white/10 bg-white/[0.05] px-3 py-1.5 text-right">
+                        <span className="block text-[11px] font-bold uppercase tracking-wide text-white/35">Walked</span>
+                        <span className="block font-display text-[15px] font-extrabold text-white">{a.km} km</span>
+                      </span>
+                    )}
                     <span className="rounded-xl border border-white/10 bg-white/[0.05] px-3 py-1.5 text-right">
                       <span className="block text-[11px] font-bold uppercase tracking-wide text-white/35">Time</span>
                       <span className="block font-display text-[15px] font-extrabold text-white">
@@ -257,6 +290,13 @@ export default function TrackPage() {
                               {sh.leaflets ? ` · ${sh.leaflets.toLocaleString()} leaflets` : ""}
                             </span>
                             <span className="flex items-center gap-2">
+                              {[...sh.strava, ...sh.mapmy].map((u, n) => (
+                                <a key={u + n} href={u} target="_blank" rel="noreferrer"
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="rounded-md border border-orange-400/30 bg-orange-500/10 px-2 py-0.5 text-[11px] font-bold text-orange-300 transition hover:bg-orange-500/20">
+                                  {u.includes("strava") ? "Strava" : "Route"} ↗
+                                </a>
+                              ))}
                               <span className="font-semibold text-white/80">{formatHours(sh.hours)}</span>
                               {sh.verified && (
                                 <span className="rounded-md border border-emerald-400/25 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-bold text-emerald-300">
