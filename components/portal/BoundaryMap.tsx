@@ -187,7 +187,25 @@ export type MapPiece = {
   outline?: boolean;
 };
 
-export const PIECE_COLOURS = ["#0ea5e9", "#f59e0b", "#ec4899", "#10b981", "#f43f5e", "#a855f7"];
+/*
+ * One colour per area, and enough of them.
+ *
+ * Six ran out on a job split seven ways: the seventh wrapped back to the
+ * first and two areas came out the same colour, which on a page whose whole
+ * job is telling them apart is the one thing it must not do.
+ */
+export const PIECE_COLOURS = [
+  "#0ea5e9", // sky
+  "#f59e0b", // amber
+  "#ec4899", // pink
+  "#10b981", // emerald
+  "#f43f5e", // rose
+  "#a855f7", // purple
+  "#2dd4bf", // teal
+  "#fb923c", // orange
+  "#a3e635", // lime
+  "#94a3b8", // slate
+];
 
 export default function BoundaryMap({
   spec: specProp,

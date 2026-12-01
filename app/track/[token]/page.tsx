@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import BoundaryMap, { EMPTY_SPEC, PIECE_COLOURS, type MapPiece } from "@/components/portal/BoundaryMap";
 
@@ -45,6 +45,8 @@ export default function TrackPage() {
   const [state, setState] = useState<"loading" | "ok" | "gone">("loading");
   const [error, setError] = useState("");
   const [d, setD] = useState<Tracking | null>(null);
+  const [picked, setPicked] = useState<number | null>(null);
+  const rowRefs = useRef<(HTMLDivElement | null)[]>([]);
 
   useEffect(() => {
     fetch(`/api/portal/track/${token}`)
@@ -75,6 +77,11 @@ export default function TrackPage() {
     colour: PIECE_COLOURS[i % PIECE_COLOURS.length],
     spec: { mode: "roads" as const, shapes: a.track as [number, number][][] },
   })), [tracked]);
+
+  const choose = (i: number | null) => {
+    setPicked(i);
+    if (i !== null) rowRefs.current[i]?.scrollIntoView({ behavior: "smooth", block: "center" });
+  };
 
   if (state === "loading") {
     return <main className="grid min-h-[100svh] place-items-center bg-[#0b0713] text-white/50">Loading…</main>;
@@ -135,9 +142,12 @@ export default function TrackPage() {
                 height={440}
                 expandable
                 pieces={pieces}
+                selectedPiece={picked}
+                onPieceSelect={choose}
               />
               <p className="mt-2.5 px-1 text-[13px] text-white/40">
-                Every line is a street walked. Zoom in to follow any of them house by house.
+                Every line is a street walked. Tap one to pick out its recording below, or zoom in to
+                follow it house by house.
               </p>
             </>
           ) : (
@@ -146,6 +156,47 @@ export default function TrackPage() {
             </div>
           )}
         </section>
+
+        {/* --------------------------- the recordings -------------------------- */}
+        <div className="mt-6 space-y-2">
+          {tracked.map((a, i) => {
+            const colour = PIECE_COLOURS[i % PIECE_COLOURS.length];
+            const isPicked = picked === i;
+            return (
+              <div
+                key={a.id}
+                ref={(el) => { rowRefs.current[i] = el; }}
+                onClick={() => choose(isPicked ? null : i)}
+                className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 transition cursor-pointer sm:px-5 ${
+                  isPicked
+                    ? "border-orchid/50 bg-white/[0.08]"
+                    : "border-white/10 bg-white/[0.035] hover:bg-white/[0.06]"}`}
+              >
+                <span className="flex min-w-0 items-center gap-3">
+                  <span aria-hidden className="h-6 w-6 shrink-0 rounded-md" style={{ background: colour }} />
+                  <span className="text-[14px] font-semibold text-white/70">{a.km} km</span>
+                </span>
+
+                <span className="flex flex-wrap items-center gap-2">
+                  {a.links.length ? (
+                    a.links.map((u, n) => (
+                      <a key={u + n} href={u} target="_blank" rel="noreferrer"
+                        onClick={(e) => e.stopPropagation()}
+                        className={`rounded-xl border px-4 py-2 text-[13px] font-bold transition ${
+                          isPicked
+                            ? "border-orange-400/60 bg-orange-500/20 text-orange-200"
+                            : "border-orange-400/30 bg-orange-500/10 text-orange-300 hover:bg-orange-500/20"}`}>
+                        {/mapmy/i.test(u) ? "MapMyWalk" : "Strava"} ↗
+                      </a>
+                    ))
+                  ) : (
+                    <span className="text-[13px] text-white/25">No link yet</span>
+                  )}
+                </span>
+              </div>
+            );
+          })}
+        </div>
 
         <p className="mt-8 text-center text-[12px] text-white/25">
           Infinite Distribution · ABN 66 177 274 211
