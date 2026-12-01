@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import BoundaryMap, { EMPTY_SPEC, PIECE_COLOURS, type MapPiece } from "@/components/portal/BoundaryMap";
 
@@ -36,18 +36,15 @@ const auDate = (d: string | null) =>
 /**
  * The job as the agency paying for it sees it.
  *
- * The streets walked at the top and the recordings beneath, tied together
- * both ways: tap a route on the map and its row is picked out below, tap a
- * row and the map answers. Read-only and open by link, carrying where the
- * work went and where it was recorded — never what anybody was paid.
+ * One map of every street walked, how many fliers the job was for and the
+ * day it is all done by. Read-only and open by link, carrying where the work
+ * went and nothing else — never what anybody was paid.
  */
 export default function TrackPage() {
   const { token } = useParams<{ token: string }>();
   const [state, setState] = useState<"loading" | "ok" | "gone">("loading");
   const [error, setError] = useState("");
   const [d, setD] = useState<Tracking | null>(null);
-  const [picked, setPicked] = useState<number | null>(null);
-  const rowRefs = useRef<(HTMLDivElement | null)[]>([]);
 
   useEffect(() => {
     fetch(`/api/portal/track/${token}`)
@@ -78,11 +75,6 @@ export default function TrackPage() {
     colour: PIECE_COLOURS[i % PIECE_COLOURS.length],
     spec: { mode: "roads" as const, shapes: a.track as [number, number][][] },
   })), [tracked]);
-
-  const choose = (i: number | null) => {
-    setPicked(i);
-    if (i !== null) rowRefs.current[i]?.scrollIntoView({ behavior: "smooth", block: "center" });
-  };
 
   if (state === "loading") {
     return <main className="grid min-h-[100svh] place-items-center bg-[#0b0713] text-white/50">Loading…</main>;
@@ -143,12 +135,9 @@ export default function TrackPage() {
                 height={440}
                 expandable
                 pieces={pieces}
-                selectedPiece={picked}
-                onPieceSelect={choose}
               />
               <p className="mt-2.5 px-1 text-[13px] text-white/40">
-                Every line is a street walked. Tap one to find it in the list below, or zoom in to
-                follow it house by house.
+                Every line is a street walked. Zoom in to follow any of them house by house.
               </p>
             </>
           ) : (
@@ -157,62 +146,6 @@ export default function TrackPage() {
             </div>
           )}
         </section>
-
-        {/* ---------------------------- the recordings --------------------------- */}
-        <h2 className="mt-8 font-display text-lg font-bold text-white">
-          Recorded walks
-          <span className="ml-2 text-[14px] font-semibold text-white/35">
-            {tracked.length} {tracked.length === 1 ? "walk" : "walks"}
-          </span>
-        </h2>
-
-        <div className="mt-3 space-y-2">
-          {tracked.map((a, i) => {
-            const colour = PIECE_COLOURS[i % PIECE_COLOURS.length];
-            const isPicked = picked === i;
-            return (
-              <div
-                key={a.id}
-                ref={(el) => { rowRefs.current[i] = el; }}
-                onClick={() => choose(isPicked ? null : i)}
-                className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3.5 transition cursor-pointer sm:px-5 ${
-                  isPicked
-                    ? "border-orchid/50 bg-white/[0.08]"
-                    : "border-white/10 bg-white/[0.035] hover:bg-white/[0.06]"}`}
-              >
-                <div className="flex min-w-0 items-center gap-3">
-                  <span aria-hidden className="h-7 w-1.5 shrink-0 rounded-full" style={{ background: colour }} />
-                  <div className="min-w-0">
-                    <p className="truncate font-display text-[15px] font-bold text-white">{a.name}</p>
-                    <p className="text-[13px] text-white/45">
-                      {a.km} km walked
-                      {a.leaflets ? ` · ${a.leaflets.toLocaleString()} leaflets` : ""}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  {a.links.length ? (
-                    a.links.map((u, n) => (
-                      <a key={u + n} href={u} target="_blank" rel="noreferrer"
-                        onClick={(e) => e.stopPropagation()}
-                        className="rounded-xl border border-orange-400/35 bg-orange-500/10 px-3.5 py-2 text-[13px] font-bold text-orange-300 transition hover:bg-orange-500/20 hover:text-orange-200">
-                        {/strava/i.test(u) ? "Strava" : /mapmy/i.test(u) ? "MapMyWalk" : "Recording"} ↗
-                      </a>
-                    ))
-                  ) : (
-                    <span className="text-[13px] text-white/25">No link</span>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-          {!tracked.length && (
-            <p className="rounded-2xl border border-white/10 bg-white/[0.035] px-5 py-6 text-center text-[14px] text-white/45">
-              No walks have been recorded for this job yet.
-            </p>
-          )}
-        </div>
 
         <p className="mt-8 text-center text-[12px] text-white/25">
           Infinite Distribution · ABN 66 177 274 211
