@@ -7,7 +7,7 @@ import type { Agency, Agent, ClientJob, AgencyPayment, JobStatus, InvoiceStatus 
 import { SubContracts } from "./PublishToWorkers";
 import type { PortalUser, JobAssignment } from "@/lib/portal/db";
 import DateInput from "./DateInput";
-import { todayAu } from "@/lib/portal/text";
+import { todayAu, smsHref } from "@/lib/portal/text";
 
 const money = (v: number) => `$${v.toFixed(2)}`;
 const num = (v: string | null) => (v === null ? 0 : Number(v) || 0);
@@ -459,6 +459,7 @@ function ClientJobRow({ job, agencyName, agentName, agencies, agents, expenses, 
   post: Post; del: Del;
 }) {
   const [open, setOpen] = useState(false);
+  const [sentClient, setSentClient] = useState(false);
   const [editing, setEditing] = useState(false);
   const [e, setE] = useState(() => seed(job));
   // Each agency numbers its own invoices, so the suggestion follows theirs.
@@ -612,6 +613,27 @@ function ClientJobRow({ job, agencyName, agentName, agencies, agents, expenses, 
               value={job.invoice_date || ""} aria-label="Invoice / paid date"
               onChange={(v) => post({ entity: "job", id: job.id, ...jobPayload(job), invoiceDate: v })} />
             <Link href={`/portal/admin/invoice/${job.id}`} className={btnGhost}>Invoice PDF ↗</Link>
+            {job.track_token && (
+              <button
+                onClick={async () => {
+                  const url = `${window.location.origin}/track/${job.track_token}`;
+                  try { await navigator.clipboard.writeText(url); } catch { /* no clipboard */ }
+                  setSentClient(true);
+                  setTimeout(() => setSentClient(false), 2600);
+                  try {
+                    const a = document.createElement("a");
+                    a.href = smsHref(`${job.area || job.title || "Your leaflet drop"}
+${url}`);
+                    a.rel = "noopener";
+                    a.click();
+                  } catch {
+                    window.prompt("Copy this link", url);
+                  }
+                }}
+                className={btnGhost}>
+                {sentClient ? "Copied — opening messages" : "Client progress link"}
+              </button>
+            )}
           </div>
           <div className="flex gap-3">
             <button onClick={() => setOpen((v) => !v)}

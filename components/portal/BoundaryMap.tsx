@@ -198,6 +198,8 @@ export default function BoundaryMap({
   fullHref,
   expandable = false,
   pieces,
+  onPieceSelect,
+  selectedPiece = null,
   onChange,
 }: {
   spec: AreaSpec;
@@ -212,6 +214,14 @@ export default function BoundaryMap({
   expandable?: boolean;
   /** Areas drawn underneath for reference — never edited, never saved. */
   pieces?: MapPiece[];
+  /**
+   * Make the pieces answer to a click. Left off, they stay out of the way of
+   * whatever is being drawn; given, they become the thing you are here to
+   * click on, which is a different kind of map entirely.
+   */
+  onPieceSelect?: (index: number | null) => void;
+  /** Which piece is picked out, by index into `pieces`. */
+  selectedPiece?: number | null;
   onChange?: (spec: AreaSpec, center: [number, number, number]) => void;
 }) {
   const holder = useRef<HTMLDivElement>(null);
@@ -582,29 +592,45 @@ export default function BoundaryMap({
     layer.clearLayers();
     if (!pieces?.length) return;
 
+    const clickable = Boolean(onPieceSelect);
     const corners: LatLng[] = [];
     pieces.forEach((piece, pi) => {
       const colour = piece.colour || PIECE_COLOURS[pi % PIECE_COLOURS.length];
+      const picked = selectedPiece === pi;
+      const dim = selectedPiece !== null && !picked && !piece.outline;
       piece.spec.shapes.forEach((shape) => {
         if (shape.length < 2) return;
         corners.push(...shape);
+        const common = {
+          color: colour,
+          interactive: clickable && !piece.outline,
+          // Only one piece can be picked, so the rest step back rather than
+          // disappear — the shape of the whole job still has to read.
+          opacity: dim ? 0.35 : 1,
+        };
         if (piece.spec.mode === "area" && shape.length >= 3) {
-          L.polygon(shape, {
-            color: colour,
-            weight: piece.outline ? 3 : 2,
+          const poly = L.polygon(shape, {
+            ...common,
+            weight: piece.outline ? 3 : picked ? 4 : 2,
             // The containing round is an outline you draw inside, so it is
             // dashed and barely filled; a piece is shaded enough to read.
             dashArray: piece.outline ? "10 7" : undefined,
             fillColor: colour,
-            fillOpacity: piece.outline ? 0.04 : 0.16,
-            interactive: false,
+            fillOpacity: piece.outline ? 0.04 : picked ? 0.42 : dim ? 0.07 : 0.18,
           }).addTo(layer);
+          if (common.interactive) {
+            poly.on("click", () => onPieceSelect?.(picked ? null : pi));
+          }
         } else {
-          L.polyline(shape, {
-            color: colour, weight: piece.outline ? 3 : 5, opacity: 0.8,
+          const line = L.polyline(shape, {
+            ...common,
+            weight: piece.outline ? 3 : picked ? 8 : 5,
             dashArray: piece.outline ? "10 7" : undefined,
-            lineCap: "round", interactive: false,
+            lineCap: "round",
           }).addTo(layer);
+          if (common.interactive) {
+            line.on("click", () => onPieceSelect?.(picked ? null : pi));
+          }
         }
       });
 
@@ -632,7 +658,7 @@ export default function BoundaryMap({
         /* a single point, or bounds Leaflet won't take */
       }
     }
-  }, [pieces, mapReady]);
+  }, [pieces, mapReady, onPieceSelect, selectedPiece]);
 
 
   /**

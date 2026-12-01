@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import { sql } from "@vercel/postgres";
 import { types, neonConfig } from "@neondatabase/serverless";
-import { isTestName, unpackLinks, todayAu } from "./text";
+import { isTestName, unpackLinks, todayAu, parseHours } from "./text";
 
 export { isTestName, unpackLinks };
 
@@ -99,7 +99,7 @@ let schemaReady: Promise<void> | null = null;
  * date. Forget to raise it and your new column never gets added in production,
  * because the migration will be skipped.
  */
-const SCHEMA_VERSION = 9;
+const SCHEMA_VERSION = 10;
 
 /**
  * Bring the schema up to date, once per process.
@@ -448,6 +448,10 @@ async function migrateSchema(): Promise<void> {
       created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );`;
 
+  // The whole job, shown to the agency paying for it. Its own key, so handing
+  // a client the progress page never hands them a worker's signing link.
+  await sql`ALTER TABLE client_jobs ADD COLUMN IF NOT EXISTS track_key TEXT;`;
+
   await sql`ALTER TABLE job_assignments ADD COLUMN IF NOT EXISTS map_key TEXT;`;
   await sql`ALTER TABLE job_assignments ADD COLUMN IF NOT EXISTS invite_key TEXT;`;
 
@@ -569,6 +573,10 @@ export type ClientJob = {
   out_override: number | null;
   delivered_override: number | null;
   invoice_period_on: string | null;
+  /** The key behind the client's progress link. */
+  track_key: string | null;
+  /** Added by the API, not stored: the link itself. */
+  track_token?: string;
 };
 export type JobAssignment = {
   id: number; job_id: number; user_id: number;
@@ -895,6 +903,133 @@ export async function signAdhocContract(id: number, v: {
            signed_email = ${v.email ?? null}
      WHERE id = ${id} AND signed_name IS NULL;`;
   return (r.rowCount ?? 0) > 0;
+}
+
+/**
+ * The link that shows an agency how their job is going.
+ *
+ * Minted once and kept, like the others, so a link sent to a client keeps
+ * working. Separate from the sub-contract keys on purpose: this one opens a
+ * read-only view of the whole job, and nothing it carries can be used to sign
+ * anything or to see what anyone is paid.
+ */
+export async function jobTrackToken(jobId: number): Promise<string> {
+  await ensureSchema();
+  const r = await sql<{ track_key: string | null }>`
+    SELECT track_key FROM client_jobs WHERE id = ${jobId};`;
+  if (!r.rows[0]) return "";
+  let key = r.rows[0].track_key;
+  if (!key) {
+    key = crypto.randomBytes(12).toString("hex");
+    await sql`UPDATE client_jobs SET track_key = ${key} WHERE id = ${jobId} AND track_key IS NULL;`;
+    const again = await sql<{ track_key: string }>`SELECT track_key FROM client_jobs WHERE id = ${jobId};`;
+    key = again.rows[0]?.track_key || key;
+  }
+  return `${jobId}-${key}`;
+}
+
+export async function readJobTrackToken(token: string): Promise<number | null> {
+  const [idPart, key] = String(token || "").split("-");
+  const id = Number(idPart);
+  if (!Number.isInteger(id) || id <= 0 || !key) return null;
+  await ensureSchema();
+  const r = await sql<{ k: string | null }>`SELECT track_key AS k FROM client_jobs WHERE id = ${id};`;
+  const stored = r.rows[0]?.k;
+  if (!stored) return null;
+  const a = Buffer.from(stored);
+  const b = Buffer.from(key);
+  if (a.length !== b.length) return null;
+  return crypto.timingSafeEqual(a, b) ? id : null;
+}
+
+export type TrackedArea = {
+  id: number;
+  name: string;
+  area: string | null;
+  boundary: string | null;
+  leaflets: number | null;
+  startDate: string | null;
+  dueDate: string | null;
+  status: string;
+  /** Hours actually worked, from the shifts logged against this piece. */
+  hours: number;
+  shifts: { started: string; ended: string; hours: number; verified: boolean; leaflets: number | null }[];
+  lastWorked: string | null;
+};
+
+export type JobTracking = {
+  jobTitle: string;
+  area: string | null;
+  quantity: number | null;
+  status: JobStatus;
+  boundary: string | null;
+  mapCenter: string | null;
+  agency: string | null;
+  areas: TrackedArea[];
+};
+
+const hoursBetween = (a: string | null, b: string | null) => {
+  if (!a || !b) return 0;
+  const ms = new Date(b).getTime() - new Date(a).getTime();
+  return ms > 0 ? ms / 3_600_000 : 0;
+};
+
+/**
+ * Everything an agency may see about their job, and nothing else.
+ *
+ * Built field by field rather than by handing back rows: the assignment row
+ * carries what each worker is paid, and that is the office's business, not
+ * the client's. What goes out is where the work is, when it was done and how
+ * long it took.
+ */
+export async function getJobTracking(jobId: number): Promise<JobTracking | null> {
+  await ensureSchema();
+  const job = await getClientJob(jobId);
+  if (!job) return null;
+
+  const [assignments, users, logs, agencies] = await Promise.all([
+    sql<JobAssignment>`SELECT * FROM job_assignments WHERE job_id = ${jobId} ORDER BY id ASC;`,
+    listUsers(),
+    sql<WorkLog>`SELECT * FROM work_logs WHERE client_job_id = ${jobId} ORDER BY started_at ASC;`,
+    listAgencies(),
+  ]);
+
+  const nameOf = (uid: number) => users.find((u) => u.id === uid)?.full_name || "Contractor";
+
+  const areas: TrackedArea[] = assignments.rows.map((a) => {
+    const mine = logs.rows.filter((l) => l.assignment_id === a.id);
+    const shifts = mine.map((l) => ({
+      started: l.started_at,
+      ended: l.ended_at,
+      hours: parseHours(l.time_spent) || hoursBetween(l.started_at, l.ended_at),
+      verified: Boolean(l.verified_at),
+      leaflets: l.leaflet_count,
+    }));
+    return {
+      id: a.id,
+      name: a.title?.trim() || a.area_note?.trim() || nameOf(a.user_id),
+      area: a.area_note,
+      boundary: a.boundary,
+      leaflets: a.leaflet_share,
+      startDate: a.start_date,
+      dueDate: a.due_date,
+      status: a.status,
+      hours: shifts.reduce((t, sh) => t + sh.hours, 0),
+      shifts,
+      lastWorked: shifts.length ? shifts[shifts.length - 1].ended : null,
+    };
+  });
+
+  return {
+    jobTitle: job.area?.trim() || job.title?.trim() || "Leaflet distribution",
+    area: job.area,
+    quantity: job.quantity,
+    status: job.status,
+    boundary: job.boundary,
+    mapCenter: job.map_center,
+    agency: agencies.find((ag) => ag.id === job.agency_id)?.name ?? null,
+    areas,
+  };
 }
 
 /** The two kinds of link a sub-contract can have. */

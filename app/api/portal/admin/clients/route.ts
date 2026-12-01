@@ -8,7 +8,7 @@ import {
   assignJob, setJobPublished, setJobBrief, setJobProgress, setJobArea,
   listAgencyPayments, addAgencyPayment, deleteAgencyPayment, listInterest,
   listAssignments, upsertAssignment, deleteAssignment, syncJobOutCount, setJobCountOverride,
-  dbConfigured, shareKeys,
+  dbConfigured, shareKeys, jobTrackToken,
 } from "@/lib/portal/db";
 
 export const dynamic = "force-dynamic";
@@ -34,8 +34,15 @@ export async function GET() {
       return { ...a, share_token: `${a.id}-${k.map}`, invite_token: `${a.id}-${k.invite}` };
     }));
 
+    // The client's progress link. The key comes back with the row, so this
+    // only goes to the database for a job that has never had one.
+    const jobsWithTrack = await Promise.all(jobs.map(async (j) => ({
+      ...j,
+      track_token: j.track_key ? `${j.id}-${j.track_key}` : await jobTrackToken(j.id),
+    })));
+
     return NextResponse.json({
-      ok: true, dbConfigured: true, agencies, agents, jobs, agencyPayments, interest,
+      ok: true, dbConfigured: true, agencies, agents, jobs: jobsWithTrack, agencyPayments, interest,
       // Each sub-contract carries its two links. The keys arrive with the row,
       // so this costs nothing beyond the first load after a sub-contract is
       // made — only a row that has never had keys goes back to the database.
