@@ -11,7 +11,7 @@ import TrendChart, { type TrendPoint } from "./TrendChart";
 import PublishToWorkers from "./PublishToWorkers";
 import SignatureSetting from "./SignatureSetting";
 import type { JobInterest, JobAssignment } from "@/lib/portal/db";
-import { tidyHours, parseHours, formatHours, clockLabel, todayAu } from "@/lib/portal/text";
+import { tidyHours, parseHours, formatHours, clockLabel, todayAu, smsHref } from "@/lib/portal/text";
 
 /** Today, stamped the way the server stamps a payment. */
 const today = () => todayAu();
@@ -61,7 +61,9 @@ export default function AdminDashboard({ onSignOut }: { onSignOut: () => void })
   >([]);
   const [dbOn, setDbOn] = useState(true);
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<"clientjobs" | "agencies" | "workers" | "shifts" | "payments" | "finance">("clientjobs");
+  const [tab, setTab] = useState<
+    "clientjobs" | "agencies" | "workers" | "shifts" | "payments" | "finance" | "clientpages"
+  >("clientjobs");
   const [q, setQ] = useState("");
   const [msg, setMsg] = useState("");
   const [period, setPeriod] = useState<"week" | "fortnight" | "month" | "year" | "all">("week");
@@ -269,6 +271,7 @@ export default function AdminDashboard({ onSignOut }: { onSignOut: () => void })
     { k: "shifts" as const, label: `Shifts (${logs.length})` },
     { k: "payments" as const, label: `Pay runs (${payments.length})` },
     { k: "finance" as const, label: "Finance" },
+    { k: "clientpages" as const, label: "Client pages" },
   ];
 
   return (
@@ -344,6 +347,12 @@ export default function AdminDashboard({ onSignOut }: { onSignOut: () => void })
           correction. Sits above the tabs because it belongs to no tab. */}
       <div className="mt-8 flex flex-wrap justify-end gap-2">
         <Link
+          href="/portal/admin/coverage/new"
+          className="rounded-xl border border-white/15 bg-white/[0.06] px-5 py-2.5 text-sm font-bold text-white/80 transition hover:bg-white/[0.12] hover:text-white"
+        >
+          + Coverage page
+        </Link>
+        <Link
           href="/portal/admin/contract/new"
           className="rounded-xl border border-white/15 bg-white/[0.06] px-5 py-2.5 text-sm font-bold text-white/80 transition hover:bg-white/[0.12] hover:text-white"
         >
@@ -369,6 +378,8 @@ export default function AdminDashboard({ onSignOut }: { onSignOut: () => void })
 
       {loading ? (
         <Loading label="Loading" />
+      ) : tab === "clientpages" ? (
+        <ClientPagesTab jobs={clientJobs} agencies={agencies} />
       ) : tab === "clientjobs" ? (
         <ClientJobsTab agencies={agencies} agents={agents} jobs={clientJobs} workLogs={logs} users={users} assignments={assignments} post={postClient} del={delClient} />
       ) : tab === "agencies" ? (
@@ -756,6 +767,115 @@ function FilledSchedule({ raw, minHours }: { raw: string | null; minHours: strin
           </span>
         )}
       </p>
+    </div>
+  );
+}
+
+/**
+ * Every page a client can be sent, in one place.
+ *
+ * A job's own progress link and the ones built by hand from a folder of GPX
+ * files. They look identical to whoever opens them, so they are listed
+ * together — the only thing that differs is which end you edit them from.
+ */
+function ClientPagesTab({ jobs, agencies }: { jobs: ClientJob[]; agencies: Agency[] }) {
+  const [made, setMade] = useState<{ id: number; title: string | null; client_name: string | null; token: string; complete_by: string | null }[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [copied, setCopied] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetch("/api/portal/admin/coverage")
+      .then((r) => r.json())
+      .then((v) => setMade(v.ok ? v.maps : []))
+      .catch(() => setMade([]))
+      .finally(() => setLoading(false));
+  }, []);
+
+  const hand = async (mark: string, title: string, path: string) => {
+    const url = `${window.location.origin}${path}`;
+    try { await navigator.clipboard.writeText(url); } catch { /* no clipboard */ }
+    setCopied(mark);
+    setTimeout(() => setCopied((c) => (c === mark ? null : c)), 2600);
+    try {
+      const a = document.createElement("a");
+      a.href = smsHref(`${title}
+${url}`);
+      a.rel = "noopener";
+      a.click();
+    } catch {
+      window.prompt("Copy this link", url);
+    }
+  };
+
+  const agencyOf = (id: number | null) => agencies.find((a) => a.id === id)?.name || null;
+  const withLinks = jobs.filter((j) => j.track_token);
+
+  const Row = ({ mark, title, sub, path, edit }: {
+    mark: string; title: string; sub: string; path: string; edit?: string;
+  }) => (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.04] px-4 py-3">
+      <div className="min-w-0">
+        <p className="truncate font-semibold text-white">{title}</p>
+        <p className="text-[13px] text-white/45">{sub}</p>
+      </div>
+      <div className="flex flex-wrap items-center gap-3">
+        {edit && <Link href={edit} className="text-[13px] font-semibold text-orchid hover:text-white">Edit</Link>}
+        <a href={path} target="_blank" rel="noreferrer"
+          className="text-[13px] font-semibold text-white/50 transition hover:text-white">Open ↗</a>
+        <button onClick={() => hand(mark, title, path)}
+          className="rounded-lg border border-white/12 bg-white/[0.05] px-3.5 py-1.5 text-[13px] font-bold text-white/70 transition hover:bg-white/[0.1] hover:text-white">
+          {copied === mark ? "Copied — opening messages" : "Send"}
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="mt-6 space-y-6">
+      <GlassCard>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="font-display text-lg font-bold text-white">Built by hand</h3>
+            <p className="text-[13px] text-white/45">
+              Coverage pages made from GPX files, for work that never became a job.
+            </p>
+          </div>
+          <Link href="/portal/admin/coverage/new"
+            className="rounded-xl bg-gradient-to-r from-electric to-orchid px-5 py-2.5 text-sm font-bold text-white">
+            + New page
+          </Link>
+        </div>
+        <div className="mt-4 space-y-2">
+          {loading && <p className="text-[13px] text-white/35">Loading…</p>}
+          {!loading && !made.length && (
+            <p className="text-[13px] text-white/35">None yet.</p>
+          )}
+          {made.map((m) => (
+            <Row key={m.id} mark={`cov-${m.id}`}
+              title={m.title || `Coverage page #${m.id}`}
+              sub={[m.client_name, m.complete_by ? `by ${day(m.complete_by)}` : null].filter(Boolean).join(" · ") || "No client set"}
+              path={`/coverage/${m.token}`}
+              edit={`/portal/admin/coverage/new?id=${m.id}`} />
+          ))}
+        </div>
+      </GlassCard>
+
+      <GlassCard>
+        <h3 className="font-display text-lg font-bold text-white">From a job</h3>
+        <p className="text-[13px] text-white/45">
+          Every job carries its own progress page. It fills in as areas are mapped and routes attached.
+        </p>
+        <div className="mt-4 space-y-2">
+          {!withLinks.length && <p className="text-[13px] text-white/35">No jobs yet.</p>}
+          {withLinks.map((j) => (
+            <Row key={j.id} mark={`job-${j.id}`}
+              title={j.area?.trim() || j.title?.trim() || `Job #${j.id}`}
+              sub={[agencyOf(j.agency_id), j.quantity ? `${j.quantity.toLocaleString()} leaflets` : null]
+                .filter(Boolean).join(" · ") || "No agency set"}
+              path={`/track/${j.track_token}`} />
+          ))}
+        </div>
+      </GlassCard>
     </div>
   );
 }

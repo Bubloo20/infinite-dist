@@ -100,7 +100,7 @@ let schemaReady: Promise<void> | null = null;
  * date. Forget to raise it and your new column never gets added in production,
  * because the migration will be skipped.
  */
-const SCHEMA_VERSION = 12;
+const SCHEMA_VERSION = 13;
 
 /**
  * Bring the schema up to date, once per process.
@@ -446,6 +446,26 @@ async function migrateSchema(): Promise<void> {
       signed_date DATE,
       schedule TEXT,
       signed_email TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );`;
+
+  /*
+   * A coverage page put together by hand.
+   *
+   * Not every job came through the portal — plenty are a folder of GPX files
+   * and an agency who wants to see where their fliers went. This holds the
+   * same thing a job's page shows, assembled directly, and reaches the client
+   * through the same view so they cannot tell the two apart.
+   */
+  await sql`
+    CREATE TABLE IF NOT EXISTS coverage_maps (
+      id SERIAL PRIMARY KEY,
+      share_key TEXT NOT NULL,
+      title TEXT,
+      client_name TEXT,
+      fliers INTEGER,
+      complete_by DATE,
+      routes TEXT,
       created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );`;
 
@@ -1081,6 +1101,93 @@ export async function getJobTracking(jobId: number): Promise<JobTracking | null>
     agency: agencies.find((ag) => ag.id === job.agency_id)?.name ?? null,
     areas,
   };
+}
+
+/** One walk on a hand-built coverage page. */
+export type CoverageRouteRow = {
+  name: string;
+  km: number | null;
+  track: [number, number][][];
+  links: string[];
+};
+
+export type CoverageMap = {
+  id: number; share_key: string;
+  title: string | null; client_name: string | null;
+  fliers: number | null; complete_by: string | null;
+  routes: string | null; created_at: string;
+};
+
+export type CoverageInput = {
+  title?: string | null; clientName?: string | null;
+  fliers?: number | null; completeBy?: string | null;
+  routes?: CoverageRouteRow[];
+};
+
+/** Make a coverage page, and the link that opens it. Permanent, like the rest. */
+export async function createCoverageMap(c: CoverageInput): Promise<{ id: number; token: string }> {
+  await ensureSchema();
+  const key = crypto.randomBytes(12).toString("hex");
+  const r = await sql<{ id: number }>`
+    INSERT INTO coverage_maps (share_key, title, client_name, fliers, complete_by, routes)
+    VALUES (${key}, ${c.title ?? null}, ${c.clientName ?? null}, ${c.fliers ?? null},
+            ${c.completeBy || null}, ${JSON.stringify(c.routes ?? [])})
+    RETURNING id;`;
+  return { id: r.rows[0].id, token: `${r.rows[0].id}-${key}` };
+}
+
+export async function updateCoverageMap(id: number, c: CoverageInput) {
+  await ensureSchema();
+  await sql`
+    UPDATE coverage_maps SET
+      title = ${c.title ?? null}, client_name = ${c.clientName ?? null},
+      fliers = ${c.fliers ?? null}, complete_by = ${c.completeBy || null},
+      routes = ${JSON.stringify(c.routes ?? [])}
+    WHERE id = ${id};`;
+}
+
+export async function readCoverageToken(token: string): Promise<number | null> {
+  const [idPart, key] = String(token || "").split("-");
+  const id = Number(idPart);
+  if (!Number.isInteger(id) || id <= 0 || !key) return null;
+  await ensureSchema();
+  const r = await sql<{ k: string | null }>`SELECT share_key AS k FROM coverage_maps WHERE id = ${id};`;
+  const stored = r.rows[0]?.k;
+  if (!stored) return null;
+  const a = Buffer.from(stored);
+  const b = Buffer.from(key);
+  if (a.length !== b.length) return null;
+  return crypto.timingSafeEqual(a, b) ? id : null;
+}
+
+export async function getCoverageMap(id: number): Promise<CoverageMap | null> {
+  await ensureSchema();
+  const r = await sql<CoverageMap>`SELECT * FROM coverage_maps WHERE id = ${id};`;
+  return r.rows[0] ?? null;
+}
+
+/** Every hand-built page, newest first, without dragging the routes along. */
+export async function listCoverageMaps(): Promise<Omit<CoverageMap, "routes">[]> {
+  await ensureSchema();
+  return (await sql<Omit<CoverageMap, "routes">>`
+    SELECT id, share_key, title, client_name, fliers, complete_by, created_at
+      FROM coverage_maps ORDER BY id DESC LIMIT 200;`).rows;
+}
+
+export async function deleteCoverageMap(id: number) {
+  await ensureSchema();
+  await sql`DELETE FROM coverage_maps WHERE id = ${id};`;
+}
+
+/** The routes on a coverage page, or an empty list if the JSON is unusable. */
+export function coverageRoutes(raw: string | null): CoverageRouteRow[] {
+  if (!raw) return [];
+  try {
+    const v = JSON.parse(raw);
+    return Array.isArray(v) ? (v as CoverageRouteRow[]) : [];
+  } catch {
+    return [];
+  }
 }
 
 /** The two kinds of link a sub-contract can have. */

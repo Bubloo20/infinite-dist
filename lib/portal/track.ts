@@ -119,3 +119,34 @@ export function readStoredTrack(raw: string | null): TrackPoint[][] {
     return [];
   }
 }
+
+/**
+ * The routes inside a coverage_map.html export.
+ *
+ * Those files are a standalone Leaflet page with the walks already named,
+ * measured and reduced to points — everything this needs, sitting in one
+ * `const parts=[…]` near the bottom. Read straight out rather than asking
+ * for the original GPX files back.
+ */
+export function readCoverageHtml(html: string): { name: string; km: number | null; points: TrackPoint[] }[] {
+  const m = /const\s+parts\s*=\s*(\[[\s\S]*?\])\s*;/.exec(html);
+  if (!m) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(m[1]);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(parsed)) return [];
+  return parsed
+    .map((p) => {
+      const row = p as { name?: string; part?: number; km?: number; pts?: [number, number][] };
+      const pts = Array.isArray(row.pts) ? row.pts.filter((q) => Array.isArray(q) && q.length === 2) : [];
+      return {
+        name: String(row.name ?? (row.part ? `Part ${row.part}` : "")).trim(),
+        km: typeof row.km === "number" ? row.km : null,
+        points: pts as TrackPoint[],
+      };
+    })
+    .filter((r) => r.points.length > 1);
+}
