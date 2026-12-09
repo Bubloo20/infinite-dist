@@ -4,7 +4,7 @@ import { sendSignedAgreement } from "@/lib/portal/contractNotice";
 import { todayAu } from "@/lib/portal/text";
 import {
   listOpenJobs, listJobsForWorkerAll, listInterest, addInterest, removeInterest,
-  getContract, saveContract, findUserById, dbConfigured, listAssignmentsForUser, renameUserTo, getClientJob,
+  getContract, getContractForAssignment, saveContract, findUserById, dbConfigured, listAssignmentsForUser, renameUserTo, getClientJob,
   upsertAssignment, listWorkLogsForUser, syncJobOutCount, acceptAssignment, listContractsForUser,
 } from "@/lib/portal/db";
 
@@ -74,10 +74,37 @@ export async function POST(req: Request) {
       const mine = await listJobsForWorkerAll(s.userId);
       const job = mine.find((j) => j.id === jobId);
       if (!job) return NextResponse.json({ ok: false, error: "That job isn't assigned to you." }, { status: 403 });
+
+      /*
+       * Accepting is signing, and this route is not the signing one.
+       *
+       * It used to mark the work taken on its own, which meant a job could be
+       * out for delivery with nobody having agreed to anything — and most
+       * easily on a job with no schedule to fill in, where there was nothing
+       * between the worker and the button. Work already signed for still
+       * passes through, so re-accepting an agreement is harmless.
+       */
       // Each sub-contract is accepted on its own — two on the same job are two
       // separate pieces of work.
       const held = (await listAssignmentsForUser(s.userId)).filter((a) => a.job_id === jobId);
       const target = b.assignmentId ? held.find((a) => a.id === Number(b.assignmentId)) : held[0];
+
+      /*
+       * Checked against this piece, not against the job.
+       *
+       * Asking whether this worker has signed anything on this job would let
+       * a second sub-contract ride in on the first one's signature, which is
+       * how a worker ends up holding work nobody agreed terms for.
+       */
+      const signedAlready = target
+        ? await getContractForAssignment(target.id)
+        : await getContract(jobId, s.userId);
+      if (!signedAlready) {
+        return NextResponse.json(
+          { ok: false, error: "Read the agreement and sign it — that's what takes the job." },
+          { status: 409 },
+        );
+      }
       if (target) {
         await acceptAssignment(target.id, s.userId);
       } else {
@@ -122,6 +149,27 @@ export async function POST(req: Request) {
         schedule: (b.schedule as string) || null,
         agreedPay: signFor?.pay != null ? Number(signFor.pay) : null,
       });
+      /*
+       * Signing is the acceptance, same as on a job link: the agreement and
+       * the job being taken are one act, so neither happens without the other.
+       *
+       * The older jobs were put on a worker without a sub-contract row of
+       * their own, and signing one of those has to make the row — the accept
+       * route used to do it, and it no longer runs on its own.
+       */
+      if (signFor) {
+        await acceptAssignment(signFor.id, s.userId);
+      } else {
+        const j = await getClientJob(jobId);
+        await upsertAssignment({
+          jobId, userId: s.userId, status: "accepted",
+          pay: j?.worker_pay != null ? Number(j.worker_pay) : null,
+          minHours: j?.min_hours ?? null,
+          allocatedTime: j?.allocated_time ?? null,
+        });
+      }
+      await syncJobOutCount(jobId);
+
       // However they wrote their name on the agreement is how they're known
       // from here on — the register was only ever the office's best guess.
       const renamed = signedName ? await renameUserTo(s.userId, signedName) : false;

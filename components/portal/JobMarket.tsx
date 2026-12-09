@@ -229,37 +229,6 @@ export default function JobMarket({ workerName, only }: {
     }, 140);
   }, [loading]);
 
-  const accept = async (jobId: number, assignmentId?: number | null) => {
-    setBusyId(jobId);
-    try {
-      const r = await fetch("/api/portal/jobs", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "accept", jobId, assignmentId }),
-      });
-      const d = await r.json().catch(() => ({ ok: false }));
-      if (d.ok) {
-        // Tell the office straight away. Web3Forms only accepts browser posts,
-        // so this is sent from here rather than the API route.
-        const job = [...mine, ...open].find((j) => j.id === jobId);
-        const a = assignments.find((x) => x.job_id === jobId);
-        submitForm(
-          {
-            Worker: workerName || "A worker",
-            Job: workName(a, job),
-            Area: a?.area_note || job?.area || "—",
-            Leaflets: a?.leaflet_share ? a.leaflet_share.toLocaleString() : (job?.quantity?.toLocaleString() ?? "—"),
-            Pay: money(a?.pay ?? job?.worker_pay ?? null),
-            Start: a?.start_date || "—",
-            Due: a?.due_date || "—",
-            Status: "Accepted — contract drawn up, awaiting their signature",
-          },
-          { subject: `Job accepted — ${workerName || "worker"} — ${workName(a, job)}`, from_name: "Infinite Distribution Portal" },
-        ).catch(() => {});
-      }
-      load();
-    } finally { setBusyId(null); }
-  };
-
   const act = async (jobId: number, action: "interest" | "withdraw", note?: string) => {
     setBusyId(jobId);
     try {

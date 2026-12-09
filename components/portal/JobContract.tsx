@@ -279,13 +279,9 @@ export default function JobContract({
     }
     setBusy(true); setErr("");
     try {
-      // Signing is the acceptance — take the job, then record the agreement.
-      if (mine?.status !== "accepted") {
-        await fetch("/api/portal/jobs", {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "accept", jobId: job.id, assignmentId: mine?.id ?? null }),
-        });
-      }
+      // Signing is the acceptance, and the server does both on the one call —
+      // taking the job first left work accepted with nothing agreed to when
+      // the signature never followed.
       const r = await fetch("/api/portal/jobs", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
