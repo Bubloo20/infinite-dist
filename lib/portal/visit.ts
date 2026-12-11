@@ -40,11 +40,14 @@ const device = (agent: string | null) => {
 };
 
 /**
- * Record that a shared page was opened, and tell the office the first time.
+ * Record that a shared page was opened and tell the office, every time.
  *
- * Best effort from end to end: this runs beside serving the page, and a
- * client looking at their coverage must never be shown an error because the
- * office's notification failed.
+ * Sent on the way to serving the page rather than after it, so it arrives
+ * while the client still has the page open. That costs the page the length of
+ * one send — the office would rather know than save the wait.
+ *
+ * Best effort from end to end: a client looking at their coverage must never
+ * be shown an error because the office's notification failed.
  */
 export async function noteVisit(
   req: Request,
@@ -54,8 +57,8 @@ export async function noteVisit(
 ): Promise<void> {
   try {
     const v = whoIsVisiting(req);
-    const { worthTelling } = await recordPageView({ kind, pageId, label, ...v });
-    if (!worthTelling || !mailConfigured()) return;
+    await recordPageView({ kind, pageId, label, ...v });
+    if (!mailConfigured()) return;
 
     await sendMail({
       subject: `Opened — ${label}`,
@@ -75,9 +78,8 @@ export async function noteVisit(
           <td style="border:1px solid #ddd">${esc(new Date().toLocaleString("en-AU", { timeZone: "Australia/Melbourne" }))}</td></tr>
     </table>
     <p style="margin:18px 0 0;color:#777;font-size:12px;line-height:1.6">
-      One of these per page per visitor per six hours — reloading and zooming won't send more.
-      The location is worked out from the address at the edge of the network and is accurate to
-      roughly a suburb.
+      One of these every time the page is opened. The location is worked out from the address at
+      the edge of the network and is accurate to roughly a suburb.
     </p>
   </div>
 </body></html>`,

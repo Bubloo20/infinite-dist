@@ -1218,31 +1218,17 @@ export type PageView = {
   agent: string | null; created_at: string;
 };
 
-/**
- * Note that a page was opened, and say whether it is worth telling anyone.
- *
- * The same person reading for ten minutes reloads, zooms and comes back; one
- * email for each of those is a reason to stop reading the emails. A quiet
- * window per page and address means the office hears the first time somebody
- * looks, and not again until they come back another day.
- */
+/** Note that a page was opened. */
 export async function recordPageView(v: {
   kind: string; pageId: number; label?: string | null;
   ip?: string | null; city?: string | null; region?: string | null;
   country?: string | null; agent?: string | null;
-}, quietHours = 6): Promise<{ worthTelling: boolean }> {
+}): Promise<void> {
   await ensureSchema();
-  const since = new Date(Date.now() - quietHours * 3_600_000).toISOString();
-  const seen = await sql<{ n: number }>`
-    SELECT COUNT(*)::int AS n FROM page_views
-     WHERE kind = ${v.kind} AND page_id = ${v.pageId}
-       AND ip IS NOT DISTINCT FROM ${v.ip ?? null}
-       AND created_at > ${since};`;
   await sql`
     INSERT INTO page_views (kind, page_id, label, ip, city, region, country, agent)
     VALUES (${v.kind}, ${v.pageId}, ${v.label ?? null}, ${v.ip ?? null},
             ${v.city ?? null}, ${v.region ?? null}, ${v.country ?? null}, ${v.agent ?? null});`;
-  return { worthTelling: (seen.rows[0]?.n ?? 0) === 0 };
 }
 
 export async function listPageViews(limit = 100): Promise<PageView[]> {
