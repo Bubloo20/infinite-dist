@@ -270,6 +270,8 @@ export default function BoundaryMap({
   // into those layers run before the dynamic import resolves, find nothing,
   // and would never run again on their own.
   const [mapReady, setMapReady] = useState(0);
+  // Framed once and then left alone — see the fit below.
+  const framed = useRef(false);
   const [expanded, setExpanded] = useState(false);
   const [vh, setVh] = useState(800);
   const [q, setQ] = useState("");
@@ -671,16 +673,27 @@ export default function BoundaryMap({
       }
     });
 
-    // Frame them only when there is no drawing of our own to centre on —
-    // otherwise this would yank the map while somebody is placing points.
-    if (corners.length >= 2 && !specHasDrawing(specRef.current)) {
-      try {
-        mapRef.current?.fitBounds(L.latLngBounds(corners), { padding: [28, 28], maxZoom: 17 });
-      } catch {
-        /* a single point, or bounds Leaflet won't take */
-      }
+    /*
+     * Frame the reference areas once, on the way in, and then never again.
+     *
+     * This effect runs on every render that hands down a fresh list — which
+     * is every click, because the list is rebuilt each time. Re-framing on
+     * each of those pulled the map out from under whoever was using it: out
+     * to the whole round between the first and third point of an outline,
+     * since two points are not yet "a drawing", and back out from a street a
+     * client had zoomed into the moment they tapped a route.
+     *
+     * Never while drawing either. Someone placing points owns the view.
+     */
+    if (framed.current || editable || corners.length < 2) return;
+    if (specHasDrawing(specRef.current)) return;
+    try {
+      mapRef.current?.fitBounds(L.latLngBounds(corners), { padding: [28, 28], maxZoom: 17 });
+      framed.current = true;
+    } catch {
+      /* a single point, or bounds Leaflet won't take */
     }
-  }, [pieces, mapReady, onPieceSelect, selectedPiece]);
+  }, [pieces, mapReady, onPieceSelect, selectedPiece, editable]);
 
 
   /**
