@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { readCoverageToken, getCoverageMap, coverageRoutes, dbConfigured } from "@/lib/portal/db";
+import { noteVisit } from "@/lib/portal/visit";
 
 export const dynamic = "force-dynamic";
 
@@ -10,7 +11,7 @@ export const dynamic = "force-dynamic";
  * and carries only what was put on it: where the work went, how far, and
  * where each walk can be seen.
  */
-export async function GET(_req: Request, { params }: { params: { token: string } }) {
+export async function GET(req: Request, { params }: { params: { token: string } }) {
   const id = await readCoverageToken(params.token);
   if (!id) return NextResponse.json({ ok: false, error: "That link isn't valid." }, { status: 404 });
   if (!dbConfigured()) {
@@ -19,6 +20,10 @@ export async function GET(_req: Request, { params }: { params: { token: string }
   try {
     const m = await getCoverageMap(id);
     if (!m) return NextResponse.json({ ok: false, error: "That page is no longer there." }, { status: 404 });
+
+    // Noted beside serving it, never in front of it.
+    await noteVisit(req, "coverage", id, m.title?.trim() || `Coverage page #${id}`);
+
     return NextResponse.json({
       ok: true,
       title: m.title?.trim() || "Leaflet distribution",

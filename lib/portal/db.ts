@@ -100,7 +100,7 @@ let schemaReady: Promise<void> | null = null;
  * date. Forget to raise it and your new column never gets added in production,
  * because the migration will be skipped.
  */
-const SCHEMA_VERSION = 13;
+const SCHEMA_VERSION = 14;
 
 /**
  * Bring the schema up to date, once per process.
@@ -448,6 +448,28 @@ async function migrateSchema(): Promise<void> {
       signed_email TEXT,
       created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );`;
+
+  /*
+   * Who opened a page that was sent out.
+   *
+   * The office sends a client a link and then wonders whether it was looked
+   * at. Only the pages that go to clients are recorded, never the portal or
+   * anything a worker opens.
+   */
+  await sql`
+    CREATE TABLE IF NOT EXISTS page_views (
+      id SERIAL PRIMARY KEY,
+      kind TEXT NOT NULL,
+      page_id INTEGER NOT NULL,
+      label TEXT,
+      ip TEXT,
+      city TEXT,
+      region TEXT,
+      country TEXT,
+      agent TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );`;
+  await sql`CREATE INDEX IF NOT EXISTS page_views_recent ON page_views (created_at DESC);`;
 
   /*
    * A coverage page put together by hand.
@@ -1188,6 +1210,45 @@ export function coverageRoutes(raw: string | null): CoverageRouteRow[] {
   } catch {
     return [];
   }
+}
+
+export type PageView = {
+  id: number; kind: string; page_id: number; label: string | null;
+  ip: string | null; city: string | null; region: string | null; country: string | null;
+  agent: string | null; created_at: string;
+};
+
+/**
+ * Note that a page was opened, and say whether it is worth telling anyone.
+ *
+ * The same person reading for ten minutes reloads, zooms and comes back; one
+ * email for each of those is a reason to stop reading the emails. A quiet
+ * window per page and address means the office hears the first time somebody
+ * looks, and not again until they come back another day.
+ */
+export async function recordPageView(v: {
+  kind: string; pageId: number; label?: string | null;
+  ip?: string | null; city?: string | null; region?: string | null;
+  country?: string | null; agent?: string | null;
+}, quietHours = 6): Promise<{ worthTelling: boolean }> {
+  await ensureSchema();
+  const since = new Date(Date.now() - quietHours * 3_600_000).toISOString();
+  const seen = await sql<{ n: number }>`
+    SELECT COUNT(*)::int AS n FROM page_views
+     WHERE kind = ${v.kind} AND page_id = ${v.pageId}
+       AND ip IS NOT DISTINCT FROM ${v.ip ?? null}
+       AND created_at > ${since};`;
+  await sql`
+    INSERT INTO page_views (kind, page_id, label, ip, city, region, country, agent)
+    VALUES (${v.kind}, ${v.pageId}, ${v.label ?? null}, ${v.ip ?? null},
+            ${v.city ?? null}, ${v.region ?? null}, ${v.country ?? null}, ${v.agent ?? null});`;
+  return { worthTelling: (seen.rows[0]?.n ?? 0) === 0 };
+}
+
+export async function listPageViews(limit = 100): Promise<PageView[]> {
+  await ensureSchema();
+  return (await sql<PageView>`
+    SELECT * FROM page_views ORDER BY created_at DESC LIMIT ${limit};`).rows;
 }
 
 /** The two kinds of link a sub-contract can have. */

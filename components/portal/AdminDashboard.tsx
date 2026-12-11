@@ -772,6 +772,65 @@ function FilledSchedule({ raw, minHours }: { raw: string | null; minHours: strin
 }
 
 /**
+ * Who has opened the pages that went out.
+ *
+ * Here as well as by email, because the email needs a key set in Vercel and
+ * this does not — and because a list you can scan beats a dozen separate
+ * messages when you want to know whether an agency ever looked.
+ */
+function Visitors() {
+  const [views, setViews] = useState<{
+    id: number; kind: string; label: string | null; ip: string | null;
+    city: string | null; region: string | null; country: string | null;
+    agent: string | null; created_at: string;
+  }[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    fetch("/api/portal/admin/visits")
+      .then((r) => r.json())
+      .then((v) => setViews(v.ok ? v.views : []))
+      .catch(() => setViews([]))
+      .finally(() => setLoading(false));
+  }, []);
+
+  const place = (v: { city: string | null; region: string | null; country: string | null }) =>
+    [v.city, v.region, v.country].filter(Boolean).join(", ") || "Location unknown";
+
+  const when = (iso: string) =>
+    new Date(iso).toLocaleString("en-AU", {
+      day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true,
+    });
+
+  return (
+    <GlassCard>
+      <h3 className="font-display text-lg font-bold text-white">Who&apos;s opened them</h3>
+      <p className="text-[13px] text-white/45">
+        Every time one of these links is opened. The place is worked out from the address at the edge
+        of the network — about a suburb&apos;s accuracy, not a street&apos;s.
+      </p>
+      <div className="mt-4 space-y-2">
+        {loading && <p className="text-[13px] text-white/35">Loading…</p>}
+        {!loading && !views.length && (
+          <p className="text-[13px] text-white/35">Nobody has opened a shared page yet.</p>
+        )}
+        {views.map((v) => (
+          <div key={v.id}
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.04] px-4 py-2.5">
+            <div className="min-w-0">
+              <p className="truncate text-[14px] font-semibold text-white">{v.label || `${v.kind} page`}</p>
+              <p className="text-[12px] text-white/45">{place(v)} · {v.ip || "no address"}</p>
+            </div>
+            <p className="shrink-0 text-[12px] font-semibold text-white/40">{when(v.created_at)}</p>
+          </div>
+        ))}
+      </div>
+    </GlassCard>
+  );
+}
+
+/**
+ * Every page a client can be sent, in one place./**
  * Every page a client can be sent, in one place.
  *
  * A job's own progress link and the ones built by hand from a folder of GPX
@@ -859,6 +918,8 @@ ${url}`);
           ))}
         </div>
       </GlassCard>
+
+      <Visitors />
 
       <GlassCard>
         <h3 className="font-display text-lg font-bold text-white">From a job</h3>
