@@ -486,6 +486,10 @@ export default function BoundaryMap({
         attribution: TILE_ATTRIBUTION,
         maxZoom: TILE_MAX_ZOOM,
         maxNativeZoom: TILE_MAX_NATIVE_ZOOM,
+        // Asked for with CORS so the tiles can be drawn into a canvas. Without
+        // it the browser treats them as tainted and a saved PDF of this map
+        // comes out with the streets missing.
+        crossOrigin: true,
       }).addTo(map);
 
       piecesRef.current = L.layerGroup().addTo(map);

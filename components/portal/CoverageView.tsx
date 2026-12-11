@@ -39,7 +39,9 @@ export default function CoverageView({
   title, client, fliers, completeBy, routes, centre = null,
 }: CoverageViewProps) {
   const [picked, setPicked] = useState<number | null>(null);
+  const [saving, setSaving] = useState(false);
   const rowRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const sheet = useRef<HTMLDivElement>(null);
 
   const walked = useMemo(
     () => routes.filter((r) => r.track && r.track.length),
@@ -57,6 +59,38 @@ export default function CoverageView({
     if (i !== null) rowRefs.current[i]?.scrollIntoView({ behavior: "smooth", block: "center" });
   };
 
+  /**
+   * The page itself, as a file.
+   *
+   * Captured from what is on screen rather than drawn a second way, so the
+   * agency's copy and the page they were sent are the same document — the
+   * trap the invoice fell into once. Kept on the dark paper it is shown on
+   * for the same reason: a version that looks different is a version that
+   * invites the question of which one is right.
+   */
+  const savePdf = async () => {
+    const el = sheet.current;
+    if (!el) return;
+    setSaving(true);
+    try {
+      const { elementToPdf } = await import("@/lib/invoicePdf");
+      const blob = await elementToPdf(el, { width: 1100, background: "#0b0713" });
+      const safe = (v: string) => v.replace(/[\\/:*?"<>|]/g, "").replace(/\s+/g, " ").trim();
+      // The date is written with slashes, which no file system will take —
+      // it goes through the same sieve as the title, not around it.
+      const bits = [safe(title), completeBy ? safe(auDate(completeBy).replace(/\//g, "-")) : "", "Coverage"]
+        .filter(Boolean);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${bits.join(" - ")}.pdf`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const headline: [string, string][] = [
     ["Fliers complete", (fliers ?? 0).toLocaleString()],
     ["Date completed by", auDate(completeBy)],
@@ -64,7 +98,7 @@ export default function CoverageView({
 
   return (
     <main className="min-h-[100svh] bg-[#0b0713]">
-      <div className="mx-auto w-full max-w-5xl px-4 py-6 sm:px-6 sm:py-10">
+      <div ref={sheet} className="mx-auto w-full max-w-5xl px-4 py-6 sm:px-6 sm:py-10">
         <header className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-orchid">
@@ -74,6 +108,17 @@ export default function CoverageView({
               {title}
             </h1>
             {client && <p className="mt-1 text-[14px] text-white/45">Prepared for {client}</p>}
+            <button
+              onClick={savePdf}
+              disabled={saving}
+              className="print:hidden mt-3 inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/[0.06] px-4 py-2 text-[13px] font-bold text-white/75 transition hover:bg-white/[0.12] hover:text-white disabled:opacity-50"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden className="h-3.5 w-3.5" fill="none" stroke="currentColor"
+                strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 3v12m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+              </svg>
+              {saving ? "Preparing\u2026" : "Save as PDF"}
+            </button>
           </div>
           <div className="flex gap-2.5">
             {headline.map(([k, v]) => (

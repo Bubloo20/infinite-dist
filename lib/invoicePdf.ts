@@ -52,7 +52,16 @@ export const invoiceFileName = (
  * would bake the squashed mobile layout into the file. It's taken at twice
  * size so the text stays sharp in print, then scaled to fit the page.
  */
-export async function elementToPdf(el: HTMLElement): Promise<Blob> {
+export type PdfOptions = {
+  /** Lay the clone out at this width before capturing it. */
+  width?: number;
+  /** The paper colour behind it — a dark page should not print on white. */
+  background?: string;
+};
+
+export async function elementToPdf(el: HTMLElement, opts: PdfOptions = {}): Promise<Blob> {
+  const sheetWidth = opts.width ?? SHEET_WIDTH;
+  const background = opts.background ?? "#ffffff";
   const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
     import("html2canvas"),
     import("jspdf"),
@@ -60,16 +69,16 @@ export async function elementToPdf(el: HTMLElement): Promise<Blob> {
 
   const canvas = await html2canvas(el, {
     scale: 2,
-    backgroundColor: "#ffffff",
+    backgroundColor: background,
     useCORS: true,
     logging: false,
     // Lay the clone out on a desktop-sized window so the design holds.
-    windowWidth: Math.max(SHEET_WIDTH + 260, window.innerWidth),
+    windowWidth: Math.max(sheetWidth + 260, window.innerWidth),
     windowHeight: Math.max(1200, window.innerHeight),
     onclone: (doc: Document) => {
       const clone = (el.id ? doc.getElementById(el.id) : null) as HTMLElement | null;
       if (clone) {
-        clone.style.width = `${SHEET_WIDTH}px`;
+        clone.style.width = `${sheetWidth}px`;
         clone.style.maxWidth = "none";
       }
     },
@@ -80,18 +89,27 @@ export async function elementToPdf(el: HTMLElement): Promise<Blob> {
   const doc = new jsPDF({ unit: "pt", format: "a4" });
   const pageW = doc.internal.pageSize.getWidth();
   const pageH = doc.internal.pageSize.getHeight();
+  const paper = (page: number) => {
+    if (background === "#ffffff") return;
+    doc.setPage(page);
+    doc.setFillColor(background);
+    doc.rect(0, 0, pageW, pageH, "F");
+  };
 
   const w = pageW;
   const h = (canvas.height / canvas.width) * w;
   const img = canvas.toDataURL("image/jpeg", 0.92);
 
   if (h <= pageH) {
+    paper(1);
     doc.addImage(img, "JPEG", 0, 0, w, h);
   } else {
     // Taller than a page: slice it across as many pages as it needs.
     let offset = 0;
+    let page = 1;
     while (offset < h) {
-      if (offset > 0) doc.addPage();
+      if (offset > 0) { doc.addPage(); page += 1; }
+      paper(page);
       doc.addImage(img, "JPEG", 0, -offset, w, h);
       offset += pageH;
     }
