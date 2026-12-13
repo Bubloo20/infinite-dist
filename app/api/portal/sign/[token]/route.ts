@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
 import { sendMail, mailConfigured } from "@/lib/portal/mail";
 import { contractEmailHtml } from "@/lib/portal/contractEmail";
-import { readAdhocToken, getAdhocContract, signAdhocContract, dbConfigured } from "@/lib/portal/db";
+import {
+  readAdhocToken, getAdhocContract, signAdhocContract, dbConfigured,
+  getSetting, REP_SIGNATURE,
+} from "@/lib/portal/db";
 import { todayAu } from "@/lib/portal/text";
 
 export const dynamic = "force-dynamic";
@@ -29,9 +32,20 @@ export async function GET(_req: Request, { params }: { params: { token: string }
       area: c.area, leaflets: c.leaflets, pay: c.pay, minHours: c.min_hours,
       startDate: c.start_date, dueDate: c.due_date,
       junkMailAllowed: c.junk_mail_allowed, scheduleOptional: c.schedule_optional,
+      /*
+       * Once it is signed the link is somebody's copy of what they signed,
+       * which is no copy at all without the two signatures on it — they are
+       * what the download has to show. Sent back only after signing: there is
+       * nothing to show before, and the holder of an unsigned link is the one
+       * person who should not be handed a signature.
+       */
       signed: c.signed_name
-        ? { name: c.signed_name, date: c.signed_date, schedule: c.schedule }
+        ? {
+            name: c.signed_name, date: c.signed_date, schedule: c.schedule,
+            signaturePng: c.signature_png,
+          }
         : null,
+      repSignature: c.signed_name ? await getSetting(REP_SIGNATURE) : null,
     });
   } catch (e) {
     return NextResponse.json({ ok: false, error: e instanceof Error ? e.message : "Couldn't load that." }, { status: 500 });
@@ -89,7 +103,14 @@ export async function POST(req: Request, { params }: { params: { token: string }
         if (!theirs.ok) console.error(`[adhoc] worker copy failed: ${theirs.error}`);
       }
     }
-    return NextResponse.json({ ok: true, signedDate, emailedWorker, emailedOffice, mailConfigured: mailConfigured() });
+    // For the copy they can download straight away. Never worth failing a
+    // signature that is already stored, so a missing one is just missing.
+    const repSignature = await getSetting(REP_SIGNATURE).catch(() => null);
+
+    return NextResponse.json({
+      ok: true, signedDate, emailedWorker, emailedOffice,
+      mailConfigured: mailConfigured(), repSignature,
+    });
   } catch (e) {
     return NextResponse.json({ ok: false, error: e instanceof Error ? e.message : "Couldn't record that." }, { status: 500 });
   }

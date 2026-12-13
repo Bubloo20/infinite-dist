@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { SignaturePad } from "@/components/portal/JobContract";
+import ContractSheet from "@/components/portal/ContractSheet";
 import { CONTRACT_TERMS, junkMailTerm } from "@/lib/portal/contractTerms";
 import { tidyHours, parseHours, formatHours, clockLabel } from "@/lib/portal/text";
 
@@ -20,7 +21,12 @@ type Deal = {
   dueDate: string | null;
   junkMailAllowed: boolean;
   scheduleOptional: boolean;
-  signed: { name: string; date: string | null; schedule: string | null } | null;
+  signed: {
+    name: string; date: string | null; schedule: string | null;
+    signaturePng?: string | null;
+  } | null;
+  /** The office's countersignature, sent only once this is signed. */
+  repSignature?: string | null;
 };
 
 const money = (v: string | null) => (v ? `$${Number(v).toFixed(2)}` : "—");
@@ -64,8 +70,12 @@ export default function SignPage() {
   const [schedule, setSchedule] = useState<Record<string, Day>>({});
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState<{ emailed: boolean } | null>(null);
+  const [done, setDone] = useState<
+    { emailed: boolean; signedDate: string | null; repSignature: string | null } | null
+  >(null);
   const [arrivedSigned, setArrivedSigned] = useState(false);
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const sheet = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     fetch(`/api/portal/sign/${token}`)
@@ -114,6 +124,18 @@ export default function SignPage() {
 
   const signed = Boolean(d.signed) || Boolean(done);
 
+  /*
+   * What goes on the downloaded copy: the signature they have just drawn, or
+   * the stored one if they are coming back to a link they signed earlier. A
+   * link that has been signed is their receipt, so both routes have to produce
+   * the same document.
+   */
+  const signedName = (done ? name.trim() : d.signed?.name) || "";
+  const signedOn = done ? done.signedDate : d.signed?.date ?? null;
+  const signaturePng = (done ? sig : d.signed?.signaturePng) ?? null;
+  const repSignature = (done ? done.repSignature : d.repSignature) ?? null;
+  const canSavePdf = signed && Boolean(signaturePng);
+
   const facts: [string, string][] = [
     ["Pay", money(d.pay)],
     ["Leaflets", d.leaflets ? d.leaflets.toLocaleString() : "—"],
@@ -122,6 +144,36 @@ export default function SignPage() {
     [d.scheduleOptional ? "Do it by" : "Due", shortDate(d.dueDate)],
     ["Junk mail", d.junkMailAllowed ? "Allowed" : "Not allowed"],
   ];
+
+  /**
+   * The agreement as a file they can keep.
+   *
+   * The sheet it captures is the paper version rendered off-screen, not this
+   * page — nobody wants a screenshot of a dark phone screen in their records.
+   * Both libraries that make the PDF are only fetched when this is pressed.
+   */
+  const savePdf = async () => {
+    const el = sheet.current;
+    if (!el) return;
+    setPdfBusy(true);
+    setNotice("");
+    try {
+      const { elementToPdf, invoiceFileName } = await import("@/lib/invoicePdf");
+      const blob = await elementToPdf(el, { width: 820, background: "#ffffff" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      // Who it's for, when, and what it is — the same naming as the invoices,
+      // which is what makes it findable in a downloads folder months later.
+      a.download = invoiceFileName(signedName, signedOn, "Contractor Agreement");
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    } catch {
+      setNotice("Couldn't make the PDF just then — try again.");
+    } finally {
+      setPdfBusy(false);
+    }
+  };
 
   const submit = async () => {
     setNotice("");
@@ -148,7 +200,11 @@ export default function SignPage() {
       });
       const v = await r.json();
       if (!v.ok) { setNotice(v.error || "Couldn't record that — try again."); return; }
-      setDone({ emailed: Boolean(v.emailedWorker) });
+      setDone({
+        emailed: Boolean(v.emailedWorker),
+        signedDate: v.signedDate ?? null,
+        repSignature: v.repSignature ?? null,
+      });
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch {
       setNotice("Couldn't reach the office — check your signal and try again.");
@@ -183,6 +239,18 @@ export default function SignPage() {
                     ? "A copy has been emailed to you, and the office has one."
                     : "The office has a copy. Keep this link — it's your copy of what you signed."}
                 </p>
+              )}
+
+              {canSavePdf && (
+                <div className="mt-5">
+                  <button onClick={savePdf} disabled={pdfBusy}
+                    className="w-full rounded-2xl bg-white px-6 py-3.5 font-display text-[15px] font-bold text-ink transition hover:-translate-y-0.5 disabled:translate-y-0 disabled:opacity-60 sm:w-auto">
+                    {pdfBusy ? "Making the PDF…" : "Save as PDF"}
+                  </button>
+                  <p className="mt-2 text-[12px] text-white/35">
+                    The whole agreement on one page, with both signatures on it.
+                  </p>
+                </div>
               )}
             </>
           ) : (
@@ -314,6 +382,34 @@ export default function SignPage() {
         <p className="mt-6 text-center text-[12px] text-white/25">
           Infinite Distribution · ABN 66 177 274 211
         </p>
+
+        {/*
+          The paper copy, parked off-screen for the capture above. It has to be
+          laid out for real — html2canvas cannot photograph something that was
+          never drawn — so it is moved out of sight rather than hidden, and
+          kept out of the page for anyone reading it aloud.
+        */}
+        {canSavePdf && (
+          <div ref={sheet} id="agreement-sheet" aria-hidden
+            className="pointer-events-none absolute left-[-20000px] top-0">
+            <ContractSheet
+              title={d.title}
+              contractor={signedName}
+              area={d.area}
+              leaflets={d.leaflets}
+              pay={d.pay}
+              minHours={d.minHours}
+              startDate={d.startDate}
+              dueDate={d.dueDate}
+              junkMailAllowed={d.junkMailAllowed}
+              scheduleOptional={d.scheduleOptional}
+              schedule={schedule}
+              signaturePng={signaturePng}
+              signedDate={signedOn}
+              repSignature={repSignature}
+            />
+          </div>
+        )}
       </div>
     </main>
   );
