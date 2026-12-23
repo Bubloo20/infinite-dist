@@ -1131,6 +1131,14 @@ export type CoverageRouteRow = {
   km: number | null;
   track: [number, number][][];
   links: string[];
+  /**
+   * "walked" is a recorded route; "zone" is an area that was delivered with
+   * no recording to show for it. Absent on every row written before zones
+   * existed, which is why it is optional and "walked" is the default.
+   */
+  kind?: "walked" | "zone";
+  /** Why a zone has no recording, in the office's own words. */
+  note?: string | null;
 };
 
 export type CoverageMap = {

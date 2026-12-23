@@ -10,7 +10,11 @@ import { smsHref, todayAu } from "@/lib/portal/text";
 const input =
   "w-full rounded-xl border border-white/12 bg-white/[0.05] px-3.5 py-2.5 text-[15px] text-white outline-none transition focus:border-orchid/60";
 
-type Route = { name: string; km: number | null; track: [number, number][][]; links: string[] };
+type Route = {
+  name: string; km: number | null; track: [number, number][][]; links: string[];
+  /** An area delivered with no recording behind it, and why. */
+  kind?: "walked" | "zone"; note?: string | null;
+};
 
 /**
  * A coverage page assembled by hand.
@@ -205,18 +209,29 @@ export default function NewCoveragePage() {
                         onChange={(e) => setRoute(i, { name: e.target.value })}
                         className="min-w-0 flex-1 rounded-lg border border-white/10 bg-white/[0.05] px-3 py-1.5 text-[14px] font-semibold text-white outline-none focus:border-orchid/60"
                       />
-                      <span className="text-[13px] font-bold text-white/55">{r.km} km</span>
+                      <span className="text-[13px] font-bold text-white/55">
+                        {r.kind === "zone" ? "Area \u2014 no recording" : `${r.km} km`}
+                      </span>
                       <button onClick={() => setRoutes((p) => p.filter((_, n) => n !== i))}
                         className="text-[12px] font-semibold text-white/30 transition hover:text-rose-300">
                         Remove
                       </button>
                     </div>
-                    <input
-                      value={r.links[0] || ""}
-                      placeholder="https://www.strava.com/activities/… or mapmywalk.com/workout/…"
-                      onChange={(e) => setRoute(i, { links: e.target.value.trim() ? [e.target.value.trim()] : [] })}
-                      className="mt-2 w-full rounded-lg border border-white/10 bg-white/[0.05] px-3 py-1.5 text-[13px] text-white outline-none focus:border-orchid/60"
-                    />
+                    {r.kind === "zone" ? (
+                      <input
+                        value={r.note || ""}
+                        placeholder="What the client is told about this area"
+                        onChange={(e) => setRoute(i, { note: e.target.value })}
+                        className="mt-2 w-full rounded-lg border border-white/10 bg-white/[0.05] px-3 py-1.5 text-[13px] text-white outline-none focus:border-orchid/60"
+                      />
+                    ) : (
+                      <input
+                        value={r.links[0] || ""}
+                        placeholder="https://www.strava.com/activities/… or mapmywalk.com/workout/…"
+                        onChange={(e) => setRoute(i, { links: e.target.value.trim() ? [e.target.value.trim()] : [] })}
+                        className="mt-2 w-full rounded-lg border border-white/10 bg-white/[0.05] px-3 py-1.5 text-[13px] text-white outline-none focus:border-orchid/60"
+                      />
+                    )}
                   </div>
                 ))}
               </div>

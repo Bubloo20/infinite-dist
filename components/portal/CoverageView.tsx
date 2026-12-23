@@ -10,7 +10,21 @@ export type CoverageRoute = {
   /** One run per unbroken stretch of signal. */
   track: [number, number][][];
   links: string[];
+  /** A recorded route, or an area delivered with no recording behind it. */
+  kind?: "walked" | "zone";
+  /** Why a zone has no recording. */
+  note?: string | null;
 };
+
+/**
+ * The colour of an area with no recording.
+ *
+ * Deliberately not one of the route colours: a shaded block on this map makes
+ * a different claim from a line down a street — the work was done, but what
+ * is being shown is where it was, not a trace of it happening — and the two
+ * must never be mistaken for each other at a glance.
+ */
+export const ZONE_COLOUR = "#a855f7";
 
 export type CoverageViewProps = {
   title: string;
@@ -43,15 +57,38 @@ export default function CoverageView({
   const rowRefs = useRef<(HTMLDivElement | null)[]>([]);
   const sheet = useRef<HTMLDivElement>(null);
 
-  const walked = useMemo(
-    () => routes.filter((r) => r.track && r.track.length),
-    [routes],
-  );
+  /*
+   * Colours are handed out among the recorded routes only, so adding an area
+   * with no recording never shifts the colour of a walk that has already been
+   * sent to somebody.
+   */
+  const walked = useMemo(() => {
+    let n = 0;
+    return routes
+      .filter((r) => r.track && r.track.length)
+      .map((r) => {
+        const zone = r.kind === "zone";
+        return {
+          ...r,
+          zone,
+          colour: zone ? ZONE_COLOUR : PIECE_COLOURS[n++ % PIECE_COLOURS.length],
+        };
+      });
+  }, [routes]);
 
-  const pieces: MapPiece[] = useMemo(() => walked.map((r, i) => ({
+  const hasZone = walked.some((r) => r.zone);
+
+  const pieces: MapPiece[] = useMemo(() => walked.map((r) => ({
+    /*
+     * Nothing is labelled on the map itself. A pill is pinned to a shape's
+     * first corner, which for an area traced round a suburb is wherever the
+     * trace happened to start — often the edge of the map, where the label
+     * runs off it. What the shading means is said under the map instead,
+     * where there is room to say it properly.
+     */
     name: "",
-    colour: PIECE_COLOURS[i % PIECE_COLOURS.length],
-    spec: { mode: "roads" as const, shapes: r.track },
+    colour: r.colour,
+    spec: { mode: r.zone ? ("area" as const) : ("roads" as const), shapes: r.track },
   })), [walked]);
 
   const choose = (i: number | null) => {
@@ -152,6 +189,15 @@ export default function CoverageView({
               <p className="mt-2.5 px-1 text-[13px] text-white/40">
                 Every line is a street walked. Tap one to pick out its recording below, or zoom in to
                 follow it house by house.
+                {hasZone && (
+                  <>
+                    {" "}
+                    <span className="text-white/60">
+                      The shaded area was delivered and tracked as well — that recording was lost to
+                      a glitch in the tracking app, so the area it covered is shown instead.
+                    </span>
+                  </>
+                )}
               </p>
             </>
           ) : (
@@ -163,7 +209,7 @@ export default function CoverageView({
 
         <div className="mt-6 space-y-2">
           {walked.map((r, i) => {
-            const colour = PIECE_COLOURS[i % PIECE_COLOURS.length];
+            const colour = r.colour;
             const isPicked = picked === i;
             return (
               <div
@@ -181,7 +227,11 @@ export default function CoverageView({
                     {r.name && (
                       <span className="block truncate text-[14px] font-bold text-white">{r.name}</span>
                     )}
-                    <span className="block text-[13px] font-semibold text-white/55">{r.km} km</span>
+                    <span className="block text-[13px] font-semibold text-white/55">
+                      {r.zone
+                        ? r.note || "Delivered — the recording was lost."
+                        : `${r.km} km`}
+                    </span>
                   </span>
                 </span>
 
@@ -197,6 +247,10 @@ export default function CoverageView({
                         {/mapmy/i.test(u) ? "MapMyWalk" : "Strava"} ↗
                       </a>
                     ))
+                  ) : r.zone ? (
+                    <span className="rounded-xl border border-white/12 bg-white/[0.05] px-3.5 py-2 text-[12px] font-bold text-white/45">
+                      No recording
+                    </span>
                   ) : (
                     <span className="text-[13px] text-white/25">No link yet</span>
                   )}
